@@ -1,6 +1,8 @@
 # Receivables Monitor · Suministros Atlántico
 
 [![CI](https://github.com/serg-es-sh/receivables-monitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/serg-es-sh/receivables-monitor/actions/workflows/ci.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **Who to call today and who should not be shipped on credit.**  
 A read-only Python pipeline that fetches open invoices and credit notes from **Holded API v2**, joins them with the sales team's portfolio workbook (`cartera_clientes.xlsx`), builds a print-ready A4 Excel report, and delivers per-manager call lists via Telegram.

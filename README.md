@@ -1,6 +1,8 @@
 # Receivables Monitor · Suministros Atlántico
 
 [![CI](https://github.com/serg-es-sh/receivables-monitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/serg-es-sh/receivables-monitor/actions/workflows/ci.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **A quién llamar hoy y a quién no servir a crédito.**  
 Script de solo lectura que consulta facturas y abonos pendientes en **Holded API v2**, los cruza con la hoja de cartera que mantienen los comerciales (`cartera_clientes.xlsx`), genera un informe Excel listo para imprimir en A4 y envía a cada comercial su lista diaria por Telegram.

@@ -1,0 +1,142 @@
+"""Tests for SQLite delivery state, Telegram notifier, Excel builder, and end-to-end pipeline."""
+
+from __future__ import annotations
+
+import logging
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+from openpyxl import load_workbook
+
+from generate_demo import generate_demo_data
+from mock_api.app import create_app
+from receivables.__main__ import run_pipeline
+from receivables.errors import ApiUnavailableError
+from receivables.i18n import Translator
+from receivables.models import ClientRecord, Invoice, PortfolioData
+from receivables.notifier import TelegramNotifier, build_manager_message
+from receivables.rules import analyze_receivables
+from receivables.state import DeliveryStateStore
+from tests.test_holded_client import SyncASGITransport
+
+
+class FakeTelegramTransport(httpx.BaseTransport):
+    """In-memory mock transport for Telegram Bot API."""
+
+    def __init__(self, status_code: int = 200) -> None:
+        self.status_code = status_code
+        self.sent_payloads: list[bytes] = []
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        self.sent_payloads.append(request.content)
+        return httpx.Response(status_code=self.status_code, json={"ok": self.status_code == 200})
+
+
+def test_telegram_idempotency_and_stuck_sending(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Second run on same day skips; stuck 'sending' warns and does not auto-resend; --force overrides 'sent'."""
+    store = DeliveryStateStore(tmp_path / "state.db")
+    transport = FakeTelegramTransport()
+    secret_token = "123456:TELEGRAM_SECRET_BOT_TOKEN"
+    notifier = TelegramNotifier(
+        bot_token=secret_token,
+        state_store=store,
+        translator=Translator("es"),
+        transport=transport,
+    )
+    run_day = date(2027, 1, 11)
+
+    with caplog.at_level(logging.INFO):
+        assert notifier.send_message(run_day, "Marta", "chat_1", "Hola Marta") == "sent"
+        assert notifier.send_message(run_day, "Marta", "chat_1", "Hola Marta") == "skipped_sent"
+        assert notifier.send_message(run_day, "Marta", "chat_1", "Hola Marta", force=True) == "sent"
+
+        # Simulate a crash mid-send leaving 'sending' in SQLite
+        store.mark_status(run_day.isoformat(), "Carlos", "sending")
+        assert notifier.send_message(run_day, "Carlos", "chat_2", "Hola Carlos") == "skipped_stuck"
+
+    assert len(transport.sent_payloads) == 2
+    assert secret_token not in caplog.text
+
+
+def test_manager_message_contains_only_own_clients() -> None:
+    """Each manager receives strictly their own clients."""
+    as_of = date(2027, 1, 11)
+    invoices = [
+        Invoice("i1", "FAC-1", "c1", "Talleres Marta", date(2026, 11, 1), date(2026, 12, 1),
+                Decimal("500.00"), Decimal("0.00"), Decimal("500.00"), "EUR", Decimal("1"), "pending"),
+        Invoice("i2", "FAC-2", "c2", "Talleres Carlos", date(2026, 11, 1), date(2026, 12, 1),
+                Decimal("700.00"), Decimal("0.00"), Decimal("700.00"), "EUR", Decimal("1"), "pending"),
+    ]
+    portfolio = PortfolioData(
+        clients={
+            "c1": ClientRecord("c1", "Talleres Marta", "Marta", "111", Decimal("5000.00")),
+            "c2": ClientRecord("c2", "Talleres Carlos", "Carlos", "222", Decimal("5000.00")),
+        }
+    )
+    t = Translator("es")
+    res = analyze_receivables(invoices, [], portfolio, as_of, t)
+    msg_marta = build_manager_message("Marta", res, t)
+
+    assert "Talleres Marta" in msg_marta
+    assert "Talleres Carlos" not in msg_marta
+
+
+@pytest.mark.parametrize("locale", ["es", "en"])
+def test_e2e_pipeline_excel_structure_and_print_setup(tmp_path: Path, locale: str) -> None:
+    """Full pipeline generates 5 print-ready A4 sheets with zero formulas in ES and EN."""
+    generate_demo_data()
+    app = create_app()
+    out_file = tmp_path / f"report_{locale}.xlsx"
+
+    saved = run_pipeline(
+        source="mock",
+        as_of=date(2027, 1, 11),
+        locale=locale,
+        send_telegram=False,
+        output_path=out_file,
+        api_transport=SyncASGITransport(app),
+    )
+    assert saved.exists()
+
+    wb = load_workbook(saved)
+    assert len(wb.sheetnames) == 5
+
+    for idx, ws in enumerate(wb.worksheets):
+        assert ws.page_setup.orientation == ws.ORIENTATION_LANDSCAPE
+        assert str(ws.page_setup.paperSize) == str(ws.PAPERSIZE_A4)
+        assert ws.sheet_properties.pageSetUpPr is not None
+        assert ws.sheet_properties.pageSetUpPr.fitToPage is True
+        assert ws.page_setup.fitToWidth == 1
+        if idx == 0:
+            assert ws.page_setup.fitToHeight == 1
+            assert ws.print_area is not None
+        else:
+            assert ws.page_setup.fitToHeight == 0
+        # Zero formulas policy
+        for row in ws.iter_rows(values_only=True):
+            for val in row:
+                if isinstance(val, str):
+                    assert not val.startswith("="), f"Unexpected formula in {ws.title}: {val}"
+    wb.close()
+
+
+def test_persistent_500_creates_no_report(tmp_path: Path) -> None:
+    """On persistent HTTP 500, pipeline raises ApiUnavailableError and writes no Excel file."""
+    generate_demo_data()
+    app = create_app(fail_modes={"server-error-always"})
+    out_file = tmp_path / "should_not_exist.xlsx"
+
+    with pytest.raises(ApiUnavailableError):
+        run_pipeline(
+            source="mock",
+            as_of=date(2027, 1, 11),
+            locale="es",
+            output_path=out_file,
+            api_transport=SyncASGITransport(app),
+        )
+    assert not out_file.exists()

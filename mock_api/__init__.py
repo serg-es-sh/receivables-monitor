@@ -1,0 +1,1 @@
+"""FastAPI mock server replicating Holded API v2 contracts and failure modes."""

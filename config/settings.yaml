@@ -1,0 +1,35 @@
+company: "Suministros Atlántico"
+currency: "EUR"
+default_locale: "es"
+
+api:
+  page_limit: 100
+  timeout_seconds: 15.0
+  max_retries: 4
+  backoff_base_seconds: 1.0
+
+paths:
+  portfolio_excel: "data/cartera_clientes.xlsx"
+  mock_data_json: "data/mock_holded_data.json"
+  output_dir: "out"
+  state_db: "out/state.db"
+
+rules:
+  min_overdue_to_call_eur: "50.00"
+  max_clients_per_manager: 10
+  credit_hold_overdue_days: 60
+  credit_hold_overdue_eur: "300.00"
+
+managers:
+  - name: "Marta"
+    chat_id_env: "TELEGRAM_CHAT_MANAGER_MARTA"
+  - name: "Carlos"
+    chat_id_env: "TELEGRAM_CHAT_MANAGER_CARLOS"
+  - name: "Lucía"
+    chat_id_env: "TELEGRAM_CHAT_MANAGER_LUCIA"
+  - name: "Javier"
+    chat_id_env: "TELEGRAM_CHAT_MANAGER_JAVIER"
+
+director:
+  name: "Dirección"
+  chat_id_env: "TELEGRAM_CHAT_DIRECTOR"

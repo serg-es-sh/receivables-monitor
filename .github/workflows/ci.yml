@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit and integration tests
+        run: pytest -v
+
+      - name: E2E smoke test against mock_api (ES & EN)
+        run: |
+          python generate_demo.py
+          python -m mock_api --fail rate-limit,server-error &
+          SERVER_PID=$!
+          sleep 2
+          python -m receivables --source mock --date 2027-01-11 --locale es
+          python -m receivables --source mock --date 2027-01-11 --locale en
+          test -f out/cobros_2027-01-11_es.xlsx
+          test -f out/cobros_2027-01-11_en.xlsx
+          kill $SERVER_PID

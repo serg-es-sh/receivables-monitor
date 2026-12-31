@@ -6,6 +6,8 @@ errors:
   api_429_retries_exhausted: "Error 429: persistent per-minute rate limit after {attempts} retries. Execution stopped."
   api_unavailable: "API connection failed after {attempts} attempts (status: {status}). Report was not generated."
   api_cursor_loop: "Pagination error: repeated cursor on {endpoint}. Execution stopped."
+  api_cursor_missing: "Pagination error: {endpoint} announces more pages but sends no cursor. Report was not generated."
+  api_bad_document: "Document with invalid data in the API response (id: {document}). Report was not generated."
   api_bad_payload: "Malformed API response payload ({endpoint})."
   missing_api_key: "Missing HOLDED_API_KEY in environment variables."
   portfolio_not_found: "Portfolio workbook not found: {path}"

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import time
 from datetime import date
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable
 
 import httpx
@@ -20,18 +21,29 @@ from receivables.errors import (
 )
 from receivables.i18n import Translator
 from receivables.models import CreditNote, Invoice
-from receivables.portfolio import normalize_numeric_text
 
 logger = logging.getLogger(__name__)
 
+# Holded sends plain decimal strings without thousands separators: "1.085" is a rate, not 1085
+API_DECIMAL_RE = re.compile(r"-?\d+(?:[.,]\d+)?")
+
 
 def _parse_decimal(raw: Any) -> Decimal:
-    """Parse a Holded numeric string (dot or comma) directly into Decimal."""
-    normalized = normalize_numeric_text(str(raw))
-    try:
-        return Decimal(normalized)
-    except InvalidOperation as exc:
-        raise ValueError(f"Invalid decimal amount: {raw!r}") from exc
+    """Parse a Holded decimal string strictly, never guessing thousands separators.
+
+    Args:
+        raw: API value such as "121.00", "1.085" or "1234,56".
+
+    Returns:
+        Exact Decimal value.
+
+    Raises:
+        ValueError: If the value is not a plain decimal number.
+    """
+    text = str(raw).strip()
+    if not API_DECIMAL_RE.fullmatch(text):
+        raise ValueError(f"Invalid decimal amount: {raw!r}")
+    return Decimal(text.replace(",", "."))
 
 
 def _to_base_eur(amount: Decimal, currency_change: Decimal) -> Decimal:
@@ -96,7 +108,7 @@ class HoldedClient:
             "Authorization": f"Bearer {self._api_key}",
             "Accept": "application/json",
             "X-Number-Format": "dot",
-            "X-Decimals": "2",
+            "X-Decimals": "6",  # exchange rates lose precision when rounded to 2 decimals
         }
 
     def _sleep_for_retry(self, attempt: int, reason: str) -> None:
@@ -213,8 +225,12 @@ class HoldedClient:
 
                 has_more = bool(payload.get("has_more", False))
                 next_cursor = payload.get("cursor")
-                if not has_more or not next_cursor:
+                if not has_more:
                     break
+                if not next_cursor:
+                    raise ApiPaginationError(
+                        self._t.t("errors.api_cursor_missing", endpoint=endpoint)
+                    )
                 if next_cursor in seen_cursors or next_cursor == cursor:
                     raise ApiPaginationError(
                         self._t.t("errors.api_cursor_loop", endpoint=endpoint)
@@ -243,13 +259,22 @@ class HoldedClient:
             "tags": tuple(str(t) for t in (raw.get("tags") or [])),
         }
 
+    def _parse_document(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Parse a document, turning malformed fields into a localized error."""
+        try:
+            return self._parse_document_fields(raw)
+        except (KeyError, ValueError) as exc:
+            raise ApiPaginationError(
+                self._t.t("errors.api_bad_document", document=str(raw.get("id")))
+            ) from exc
+
     def fetch_invoices(self) -> list[Invoice]:
         """Fetch all approved outstanding sales invoices."""
         raw_items = self._paginate(
             "/api/v2/invoices",
             {"status": "outstanding", "approval_status": "approved", "sort": "dueDate"},
         )
-        return [Invoice(**self._parse_document_fields(raw)) for raw in raw_items]
+        return [Invoice(**self._parse_document(raw)) for raw in raw_items]
 
     def fetch_credit_notes(self) -> list[CreditNote]:
         """Fetch all approved outstanding credit notes (abonos)."""
@@ -257,4 +282,4 @@ class HoldedClient:
             "/api/v2/credit-notes",
             {"status": "outstanding", "approval_status": "approved"},
         )
-        return [CreditNote(**self._parse_document_fields(raw)) for raw in raw_items]
+        return [CreditNote(**self._parse_document(raw)) for raw in raw_items]

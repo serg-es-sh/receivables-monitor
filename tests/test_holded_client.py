@@ -260,3 +260,36 @@ def test_persistent_429_minute_stops_after_max_retries() -> None:
     with pytest.raises(ApiUnavailableError):
         client.fetch_invoices()
     assert sleeps == [1.0, 1.0, 1.0]
+
+
+def _static_client(payload: dict[str, Any]) -> HoldedClient:
+    """Build a client whose transport always answers with the given payload."""
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
+    return HoldedClient("http://mock", "k", Translator("es"), transport=transport)
+
+
+@pytest.mark.parametrize(
+    ("rate", "expected"),
+    [("1.085", "921.66"), ("1,085", "921.66"), ("0.925", "1081.08"), ("1.0853", "921.40"), ("1", "1000.00")],
+)
+def test_exchange_rate_with_three_decimals_is_not_a_thousands_separator(rate: str, expected: str) -> None:
+    """A rate such as '1.085' converts 1,000 USD to 921.66 EUR, not to 0.92 EUR."""
+    doc = dict(_sample_dataset(1)["invoices"][0])
+    doc.update(total="1000.000000", payments_pending="1000.000000", currency="USD", currency_change=rate)
+    invoices = _static_client({"items": [doc], "has_more": False, "cursor": None}).fetch_invoices()
+    assert invoices[0].payments_pending == Decimal(expected)
+
+
+@pytest.mark.parametrize("bad", ["1.234,56", "", "abc", None])
+def test_malformed_amount_raises_localized_error(bad: str | None) -> None:
+    """Ambiguous or missing amounts stop the run instead of being guessed."""
+    doc = dict(_sample_dataset(1)["invoices"][0], payments_pending=bad)
+    with pytest.raises(ApiPaginationError, match="inv_0001"):
+        _static_client({"items": [doc], "has_more": False, "cursor": None}).fetch_invoices()
+
+
+def test_has_more_without_cursor_raises() -> None:
+    """An announced but unreachable page must never yield a partial debt total."""
+    payload = {"items": _sample_dataset(1)["invoices"], "has_more": True, "cursor": None}
+    with pytest.raises(ApiPaginationError):
+        _static_client(payload).fetch_invoices()

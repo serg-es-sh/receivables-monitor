@@ -57,7 +57,7 @@ class ClientRecord:
     name: str
     manager: str
     phone: str
-    credit_limit: Decimal
+    credit_limit: Decimal | None  # None = blank or unreadable, never treated as a real limit
 
 
 @dataclass(frozen=True)

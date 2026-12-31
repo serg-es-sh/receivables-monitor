@@ -23,7 +23,7 @@ from receivables.notifier import (
     build_director_message,
     build_manager_message,
 )
-from receivables.portfolio import load_portfolio
+from receivables.portfolio import load_portfolio, parse_date_text
 from receivables.rules import AnalysisResult, RulesConfig, analyze_receivables
 from receivables.sources.base import ReceivablesSource
 from receivables.sources.holded import HoldedClient
@@ -160,6 +160,7 @@ def run_pipeline(
         t,
         director_name=director_name,
         sheet_names=cfg.get("portfolio_sheets"),
+        known_managers=tuple(str(mgr["name"]) for mgr in cfg["managers"]),
     )
 
     analysis = analyze_receivables(
@@ -208,6 +209,14 @@ def run_pipeline(
     return saved_path
 
 
+def _parse_cli_date(text: str) -> date:
+    """Parse --date as YYYY-MM-DD or DD/MM/YYYY for argparse."""
+    parsed = parse_date_text(text)
+    if parsed is None:
+        raise argparse.ArgumentTypeError(f"invalid date {text!r}, use YYYY-MM-DD or DD/MM/YYYY")
+    return parsed
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse CLI arguments and run the pipeline."""
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
@@ -222,8 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--date",
         dest="as_of",
-        default=date.today().isoformat(),
-        help="Reference date YYYY-MM-DD (defaults to today)",
+        type=_parse_cli_date,
+        default=date.today(),
+        help="Reference date YYYY-MM-DD or DD/MM/YYYY (defaults to today)",
     )
     parser.add_argument("--locale", choices=list(SUPPORTED_LOCALES), default=default_locale)
     parser.add_argument("--send", action="store_true", help="Send Telegram notifications")
@@ -234,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run_pipeline(
             source=args.source,
-            as_of=date.fromisoformat(args.as_of),
+            as_of=args.as_of,
             locale=args.locale,
             send_telegram=args.send,
             force_send=args.force,

@@ -285,7 +285,7 @@ def _build_retener_credito_sheet(
     _style_header_row(ws, 1, len(headers))
 
     for row_idx, item in enumerate(result.credit_holds, start=2):
-        limit_val: Decimal | str = item.credit_limit_eur if item.credit_limit_eur > Decimal("0.00") else "—"
+        limit_val: Decimal | str = item.credit_limit_eur if item.credit_limit_eur is not None else "—"
         ws.append(
             [
                 item.client_name,

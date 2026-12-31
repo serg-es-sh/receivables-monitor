@@ -99,7 +99,7 @@ class CreditHoldItem:
     client_name: str
     manager: str
     net_debt_eur: Decimal
-    credit_limit_eur: Decimal
+    credit_limit_eur: Decimal | None
     excess_eur: Decimal
     credits_eur: Decimal
     over_60d_eur: Decimal
@@ -216,7 +216,7 @@ def _evaluate_clients(
         )
         phone = client_rec.phone if client_rec is not None else ""
         manager = client_rec.manager if client_rec is not None else cfg.director_name
-        credit_limit = client_rec.credit_limit if client_rec is not None else ZERO
+        credit_limit = client_rec.credit_limit if client_rec is not None else None
 
         undisputed_overdue = [
             e for e in c_invs if e.days_overdue is not None and e.days_overdue > 0 and not e.is_disputed
@@ -264,7 +264,11 @@ def _evaluate_clients(
                 ZERO,
             )
         )
-        excess = _d2(net_debt - credit_limit) if credit_limit > ZERO and net_debt > credit_limit else ZERO
+        excess = (
+            _d2(net_debt - credit_limit)
+            if credit_limit is not None and net_debt > credit_limit
+            else ZERO
+        )
         over_limit = excess > ZERO
         over_days_trigger = over_threshold_undisputed >= cfg.credit_hold_overdue_eur
 

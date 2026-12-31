@@ -5,6 +5,10 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
+
+import pytest
+from openpyxl import Workbook
 
 from generate_demo import generate_demo_data
 from receivables.i18n import Translator
@@ -16,7 +20,7 @@ from receivables.models import (
     PaymentPromise,
     PortfolioData,
 )
-from receivables.portfolio import load_portfolio, parse_money_cell
+from receivables.portfolio import load_portfolio, parse_date_text, parse_money_cell
 from receivables.rules import analyze_receivables
 
 
@@ -160,3 +164,89 @@ def test_parse_money_cell_and_portfolio_audit(tmp_path: Path) -> None:
     actions = {ev.action for ev in portfolio.audit_events}
     assert {"info", "converted", "corrected"}.issubset(actions)
     assert all(ev.detail and ev.detail.strip() for ev in portfolio.audit_events)
+
+
+def _write_portfolio(
+    path: Path,
+    clients: list[list[Any]],
+    promises: list[list[Any]] | None = None,
+) -> Path:
+    """Write a minimal cartera_clientes.xlsx for parsing tests."""
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Clientes"
+    for row in [["contact_id", "cliente", "comercial", "teléfono", "límite_crédito"], *clients]:
+        ws.append(row)
+    ws_promises = wb.create_sheet("Promesas")
+    for row in [["contact_id", "fecha_promesa", "importe", "nota"], *(promises or [])]:
+        ws_promises.append(row)
+    wb.create_sheet("Disputas").append(["nº factura", "motivo"])
+    wb.save(path)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2027-01-08", date(2027, 1, 8)),
+        ("08/01/2027", date(2027, 1, 8)),
+        ("8-1-2027", date(2027, 1, 8)),
+        ("08.01.2027", date(2027, 1, 8)),
+        ("08/01/27", date(2027, 1, 8)),
+        ("31/02/2027", None),
+        ("la semana que viene", None),
+    ],
+)
+def test_parse_date_text_is_day_first(text: str, expected: date | None) -> None:
+    """Spanish day-first dates are accepted; nonsense returns None instead of raising."""
+    assert parse_date_text(text) == expected
+
+
+def test_unreadable_promise_date_is_audited_not_fatal(tmp_path: Path) -> None:
+    """A free-text promise date is reported in the audit and the promise is ignored."""
+    path = _write_portfolio(
+        tmp_path / "c.xlsx",
+        [["c1", "A", "Marta", "1", 5000], ["c2", "B", "Marta", "2", 5000]],
+        [["c1", "08/01/2027", 100, ""], ["c2", "pronto", 100, ""]],
+    )
+    t = Translator("es")
+    data = load_portfolio(path, t, "Dirección")
+    assert data.promises["c1"][0].promise_date == date(2027, 1, 8)
+    assert "c2" not in data.promises
+    event = next(e for e in data.audit_events if e.category == t.t("audit.categories.promise_bad_date"))
+    assert (event.action, event.count, event.detail) == ("warning", 1, "c2")
+
+
+def test_manager_names_are_matched_and_unknown_go_to_director(tmp_path: Path) -> None:
+    """Case, spaces and accents are tolerated; a manager missing from settings is never lost."""
+    path = _write_portfolio(
+        tmp_path / "c.xlsx",
+        [["c1", "A", " marta ", "1", 5000], ["c2", "B", "LUCIA", "2", 5000], ["c3", "C", "Pedro", "3", 5000]],
+    )
+    t = Translator("es")
+    data = load_portfolio(path, t, "Dirección", known_managers=("Marta", "Lucía"))
+    assert [data.clients[c].manager for c in ("c1", "c2", "c3")] == ["Marta", "Lucía", "Dirección"]
+    details = [e.detail for e in data.audit_events if e.action == "warning"]
+    assert details == ["Pedro (c3)"]
+
+
+def test_blank_limit_never_becomes_unlimited_silently(tmp_path: Path) -> None:
+    """Blank or textual limits are audited; a blank duplicate keeps the real limit."""
+    path = _write_portfolio(
+        tmp_path / "c.xlsx",
+        [
+            ["c1", "A", "Marta", "1", 5000],
+            ["c1", "A", "Marta", "1", None],
+            ["c2", "B", "Marta", "2", "pendiente"],
+            ["c3", "C", "Marta", "3", "3.000 €"],
+        ],
+    )
+    t = Translator("es")
+    data = load_portfolio(path, t, "Dirección")
+    assert data.clients["c1"].credit_limit == Decimal("5000.00")
+    assert data.clients["c2"].credit_limit is None
+    assert data.clients["c3"].credit_limit == Decimal("3000.00")
+    by_category = {e.category: e.detail for e in data.audit_events}
+    assert by_category[t.t("audit.categories.client_without_limit")] == "c2"
+    assert by_category[t.t("audit.categories.text_limit_parsed")] == "c3"

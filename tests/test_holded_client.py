@@ -32,6 +32,11 @@ class SyncASGITransport(httpx.BaseTransport):
         """Execute an ASGI request synchronously and return a materialized Response."""
 
         async def _send() -> httpx.Response:
+            """Dispatches the request through the ASGI transport asynchronously.
+
+            Returns:
+                An `httpx.Response` populated with the status, headers, and read body.
+            """
             resp = await self._asgi.handle_async_request(request)
             body = await resp.aread()
             return httpx.Response(
@@ -212,6 +217,14 @@ def test_only_get_requests_and_no_secrets_in_logs(caplog: pytest.LogCaptureFixtu
         """Transport wrapper recording HTTP methods."""
 
         def handle_request(self, request: httpx.Request) -> httpx.Response:
+            """Record the HTTP method and delegates handling to the wrapped transport.
+
+            Args:
+                request: The incoming HTTPX request object.
+
+            Returns:
+                The `httpx.Response` returned by `base_transport`.
+            """
             methods_seen.append(request.method)
             return base_transport.handle_request(request)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -57,7 +57,8 @@ class RulesConfig:
     max_clients_per_manager: int = 10
     credit_hold_overdue_days: int = 60
     credit_hold_overdue_eur: Decimal = Decimal("300.00")
-    director_name: str = "Dirección"
+    director_name: str = ""
+    # director_name: str = "Dirección"
 
 
 @dataclass(frozen=True)
@@ -431,6 +432,8 @@ def analyze_receivables(
 ) -> AnalysisResult:
     """Evaluate all open invoices and credit notes against portfolio rules."""
     cfg = config or RulesConfig()
+    if not cfg.director_name:
+        cfg = replace(cfg, director_name=translator.t("roles.director"))
     evaluated, no_due_ids, erp_missing_client_ids, open_doc_numbers = _evaluate_invoices(
         invoices, portfolio, as_of, cfg.director_name
     )

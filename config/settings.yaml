@@ -40,5 +40,4 @@ managers:
     chat_id_env: "TELEGRAM_CHAT_MANAGER_JAVIER"
 
 director:
-  name: "Dirección"
   chat_id_env: "TELEGRAM_CHAT_DIRECTOR"

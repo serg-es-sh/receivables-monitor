@@ -95,6 +95,12 @@ def _dispatch_telegram(
     )
 
     def _report_outcome(recipient: str, outcome: str) -> None:
+        """Print a localized CLI status message for a Telegram notification attempt.
+
+        Args:
+            recipient: Display name of the message recipient.
+            outcome: Delivery status code (`"sent"`, `"skipped_sent"`, or `"skipped_stuck"`).
+        """
         if outcome == "sent":
             print(translator.t("cli.telegram_sent", recipient=recipient))
         elif outcome == "skipped_sent":

@@ -24,7 +24,8 @@ from receivables.notifier import (
     build_manager_message,
 )
 from receivables.portfolio import load_portfolio
-from receivables.rules import RulesConfig, analyze_receivables
+from receivables.rules import AnalysisResult, RulesConfig, analyze_receivables
+from receivables.sources.base import ReceivablesSource
 from receivables.sources.holded import HoldedClient
 from receivables.state import DeliveryStateStore
 
@@ -32,42 +33,20 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SETTINGS = ROOT_DIR / "config" / "settings.yaml"
 
 
-def run_pipeline(
-    source: str,
-    as_of: date,
-    locale: str = "es",
-    send_telegram: bool = False,
-    force_send: bool = False,
-    settings_path: Path = DEFAULT_SETTINGS,
-    output_path: Path | None = None,
-    api_transport: httpx.BaseTransport | None = None,
-    telegram_transport: httpx.BaseTransport | None = None,
-) -> Path:
-    """Execute the full receivables monitoring pipeline.
-
-    Args:
-        source: Data source ('mock' or 'holded').
-        as_of: Reference date for aging calculations.
-        locale: Output language ('es' or 'en').
-        send_telegram: Whether to send Telegram notifications.
-        force_send: Bypass daily idempotency guard for already-sent recipients.
-        settings_path: Path to config/settings.yaml.
-        output_path: Optional override path for the Excel report.
-        api_transport: Optional httpx transport for testing HoldedClient.
-        telegram_transport: Optional httpx transport for testing TelegramNotifier.
-
-    Returns:
-        Path to the generated Excel report.
-    """
-    load_dotenv(ROOT_DIR / ".env")
+def _load_settings(settings_path: Path) -> dict[str, Any]:
+    """Load YAML settings from disk."""
     with settings_path.open("r", encoding="utf-8") as fh:
-        cfg: dict[str, Any] = yaml.safe_load(fh)
+        return yaml.safe_load(fh)
 
-    t = Translator(locale)
+
+def _build_source(
+    source: str,
+    cfg: dict[str, Any],
+    translator: Translator,
+    api_transport: httpx.BaseTransport | None = None,
+) -> ReceivablesSource:
+    """Instantiate the configured read-only ERP data source."""
     api_cfg = cfg["api"]
-    paths_cfg = cfg["paths"]
-    rules_cfg = cfg["rules"]
-
     if source == "mock":
         base_url = os.getenv("MOCK_API_URL", "http://127.0.0.1:8099")
         api_key = "mock-key"
@@ -75,18 +54,93 @@ def run_pipeline(
         base_url = os.getenv("HOLDED_BASE_URL", "https://api.holded.com")
         api_key = os.getenv("HOLDED_API_KEY", "").strip()
         if not api_key:
-            raise UserFacingError(t.t("errors.missing_api_key"))
+            raise UserFacingError(translator.t("errors.missing_api_key"))
 
-    client = HoldedClient(
+    return HoldedClient(
         base_url=base_url,
         api_key=api_key,
-        translator=t,
+        translator=translator,
         page_limit=int(api_cfg["page_limit"]),
         timeout_seconds=float(api_cfg["timeout_seconds"]),
         max_retries=int(api_cfg["max_retries"]),
+        max_rate_limit_retries=int(api_cfg.get("max_rate_limit_retries", 5)),
         backoff_base_seconds=float(api_cfg["backoff_base_seconds"]),
+        default_currency=str(cfg.get("currency", "EUR")),
         transport=api_transport,
     )
+
+
+def _dispatch_telegram(
+    cfg: dict[str, Any],
+    analysis: AnalysisResult,
+    as_of: date,
+    director_name: str,
+    translator: Translator,
+    force_send: bool,
+    telegram_transport: httpx.BaseTransport | None = None,
+) -> None:
+    """Send daily Telegram messages to managers and director with CLI status feedback."""
+    bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not bot_token:
+        raise UserFacingError(translator.t("errors.missing_telegram_token"))
+
+    state_store = DeliveryStateStore(ROOT_DIR / cfg["paths"]["state_db"])
+    tg_timeout = float(cfg.get("telegram", {}).get("timeout_seconds", 10.0))
+    notifier = TelegramNotifier(
+        bot_token=bot_token,
+        state_store=state_store,
+        translator=translator,
+        timeout_seconds=tg_timeout,
+        transport=telegram_transport,
+    )
+
+    def _report_outcome(recipient: str, outcome: str) -> None:
+        if outcome == "sent":
+            print(translator.t("cli.telegram_sent", recipient=recipient))
+        elif outcome == "skipped_sent":
+            print(translator.t("cli.telegram_skipped_sent", recipient=recipient, date=as_of.isoformat()))
+        elif outcome == "skipped_stuck":
+            print(translator.t("cli.telegram_skipped_stuck", recipient=recipient, date=as_of.isoformat()))
+
+    for mgr in cfg["managers"]:
+        mgr_name = str(mgr["name"])
+        chat_id = os.getenv(str(mgr["chat_id_env"]), "").strip()
+        if not chat_id:
+            continue
+        msg = build_manager_message(mgr_name, analysis, translator)
+        outcome = notifier.send_message(as_of, mgr_name, chat_id, msg, force=force_send)
+        _report_outcome(mgr_name, outcome)
+
+    dir_chat = os.getenv(str(cfg["director"]["chat_id_env"]), "").strip()
+    if dir_chat:
+        dir_msg = build_director_message(director_name, analysis, translator)
+        outcome = notifier.send_message(as_of, director_name, dir_chat, dir_msg, force=force_send)
+        _report_outcome(director_name, outcome)
+
+
+def run_pipeline(
+    source: str,
+    as_of: date,
+    locale: str | None = None,
+    send_telegram: bool = False,
+    force_send: bool = False,
+    settings_path: Path = DEFAULT_SETTINGS,
+    output_path: Path | None = None,
+    api_transport: httpx.BaseTransport | None = None,
+    telegram_transport: httpx.BaseTransport | None = None,
+) -> Path:
+    """Execute the full receivables monitoring pipeline."""
+    load_dotenv(ROOT_DIR / ".env")
+    cfg = _load_settings(settings_path)
+
+    active_locale = locale or str(cfg.get("default_locale", "es"))
+    t = Translator(active_locale)
+    paths_cfg = cfg["paths"]
+    rules_cfg = cfg["rules"]
+    currency = str(cfg.get("currency", "EUR"))
+    director_name = t.t("roles.director")
+
+    client = _build_source(source, cfg, t, api_transport=api_transport)
 
     print(t.t("cli.fetching_invoices", source=source))
     invoices = client.fetch_invoices()
@@ -94,9 +148,13 @@ def run_pipeline(
     credit_notes = client.fetch_credit_notes()
     print(t.t("cli.fetched_summary", invoices=len(invoices), credit_notes=len(credit_notes)))
 
-    director_name = str(cfg["director"]["name"])
     portfolio_path = ROOT_DIR / paths_cfg["portfolio_excel"]
-    portfolio = load_portfolio(portfolio_path, t, director_name=director_name)
+    portfolio = load_portfolio(
+        portfolio_path,
+        t,
+        director_name=director_name,
+        sheet_names=cfg.get("portfolio_sheets"),
+    )
 
     analysis = analyze_receivables(
         invoices=invoices,
@@ -112,11 +170,11 @@ def run_pipeline(
             director_name=director_name,
         ),
     )
-    
+
     resolved_output: Path = (
         output_path
         if output_path is not None
-        else ROOT_DIR / paths_cfg["output_dir"] / f"cobros_{as_of.isoformat()}_{locale}.xlsx"
+        else ROOT_DIR / paths_cfg["output_dir"] / f"cobros_{as_of.isoformat()}_{active_locale}.xlsx"
     )
 
     saved_path = build_excel_report(
@@ -124,40 +182,23 @@ def run_pipeline(
         output_path=resolved_output,
         company=str(cfg["company"]),
         translator=t,
+        currency=currency,
     )
-    
     print(t.t("cli.report_saved", path=str(saved_path)))
 
     if send_telegram:
-        bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-        if not bot_token:
-            raise UserFacingError(t.t("errors.missing_telegram_token"))
-        state_store = DeliveryStateStore(ROOT_DIR / paths_cfg["state_db"])
-        notifier = TelegramNotifier(
-            bot_token=bot_token,
-            state_store=state_store,
+        _dispatch_telegram(
+            cfg=cfg,
+            analysis=analysis,
+            as_of=as_of,
+            director_name=director_name,
             translator=t,
-            transport=telegram_transport,
+            force_send=force_send,
+            telegram_transport=telegram_transport,
         )
-        for mgr in cfg["managers"]:
-            mgr_name = str(mgr["name"])
-            chat_id = os.getenv(str(mgr["chat_id_env"]), "").strip()
-            if not chat_id:
-                continue
-            msg = build_manager_message(mgr_name, analysis, t)
-            outcome = notifier.send_message(as_of, mgr_name, chat_id, msg, force=force_send)
-            if outcome == "sent":
-                print(t.t("cli.telegram_sent", recipient=mgr_name))
-
-        dir_chat = os.getenv(str(cfg["director"]["chat_id_env"]), "").strip()
-        if dir_chat:
-            dir_msg = build_director_message(director_name, analysis, t)
-            outcome = notifier.send_message(as_of, director_name, dir_chat, dir_msg, force=force_send)
-            if outcome == "sent":
-                print(t.t("cli.telegram_sent", recipient=director_name))
     else:
         print(t.t("cli.telegram_dry_run"))
-    
+
     return saved_path
 
 
@@ -166,10 +207,19 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+    cfg = _load_settings(DEFAULT_SETTINGS)
+    default_locale = str(cfg.get("default_locale", "es"))
+
     parser = argparse.ArgumentParser(description="Receivables & Credit Risk Monitor")
     parser.add_argument("--source", choices=["mock", "holded"], default="mock")
-    parser.add_argument("--date", dest="as_of", default="2027-01-11", help="Reference date YYYY-MM-DD")
-    parser.add_argument("--locale", choices=list(SUPPORTED_LOCALES), default="es")
+    parser.add_argument(
+        "--date",
+        dest="as_of",
+        default=date.today().isoformat(),
+        help="Reference date YYYY-MM-DD (defaults to today)",
+    )
+    parser.add_argument("--locale", choices=list(SUPPORTED_LOCALES), default=default_locale)
     parser.add_argument("--send", action="store_true", help="Send Telegram notifications")
     parser.add_argument("--force", action="store_true", help="Resend Telegram even if already sent today")
     parser.add_argument("--output", type=Path, default=None, help="Custom output .xlsx path")

@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, Reference
-from openpyxl.chart.title import Title
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.worksheet.properties import PageSetupProperties
+from openpyxl.worksheet.worksheet import Worksheet
 
 from receivables.i18n import Translator
 from receivables.rules import AnalysisResult
 
 MAX_COL_WIDTH = 60
 
-# Palette (Atlantic Navy & Slate)
 NAVY_FILL = PatternFill("solid", fgColor="1B365D")
 SUBHEADER_FILL = PatternFill("solid", fgColor="E8EEF5")
 ZEBRA_FILL = PatternFill("solid", fgColor="F7F9FC")
@@ -41,9 +40,14 @@ CELL_BORDER = Border(
     bottom=THIN_BORDER_SIDE,
 )
 
-EUR_FMT = '#,##0.00 "€"'
 PCT_FMT = '0.0"%"'
 INT_FMT = "#,##0"
+DATE_FMT = "dd/mm/yyyy"
+
+
+def _eur_fmt(locale: str) -> str:
+    """Return locale-appropriate EUR number format."""
+    return '#,##0.00 "€"' if locale == "es" else '"€"#,##0.00'
 
 
 def _configure_print_a4(
@@ -78,7 +82,7 @@ def _autofit_columns(ws: Worksheet, min_width: int = 10) -> None:
         for row_idx in range(1, ws.max_row + 1):
             val = ws.cell(row=row_idx, column=col_idx).value
             if val is not None:
-                text_len = len(str(val)) + 3
+                text_len = 12 if isinstance(val, date) else len(str(val)) + 3
                 if text_len > max_len:
                     max_len = text_len
         ws.column_dimensions[letter].width = min(max_len, MAX_COL_WIDTH)
@@ -95,26 +99,40 @@ def _style_header_row(ws: Worksheet, row_idx: int, col_count: int) -> None:
         cell.border = CELL_BORDER
 
 
+def _finalize_table_sheet(ws: Worksheet, freeze_cell: str) -> None:
+    """Apply autofit, auto-filter, freeze panes, and A4 print setup to a table sheet."""
+    _autofit_columns(ws)
+    if ws.max_row >= 1 and ws.max_column >= 1:
+        ws.auto_filter.ref = f"A1:{get_column_letter(ws.max_column)}{ws.max_row}"
+    ws.freeze_panes = freeze_cell
+    _configure_print_a4(ws, fit_height=0, title_rows="1:1")
+
+
 def _build_resumen_sheet(
     ws: Worksheet,
     result: AnalysisResult,
     company: str,
+    currency: str,
     translator: Translator,
 ) -> None:
     """Populate the executive summary sheet with KPIs, aging table, and bar chart."""
     ws.title = translator.t("sheets.resumen")
+    eur_fmt = _eur_fmt(translator.locale)
 
     ws["A1"] = translator.t("excel.report_title", company=company)
     ws["A1"].font = TITLE_FONT
-    ws["A2"] = translator.t("excel.report_subtitle", date=result.as_of.strftime("%d/%m/%Y"))
+    ws["A2"] = translator.t(
+        "excel.report_subtitle",
+        date=result.as_of.strftime("%d/%m/%Y"),
+        currency=currency,
+    )
     ws["A2"].font = SUBTITLE_FONT
 
-    # KPI table (rows 4..10)
     kpis: list[tuple[str, Decimal | int, str]] = [
-        (translator.t("excel.kpi_total_debt"), result.total_net_debt_eur, EUR_FMT),
-        (translator.t("excel.kpi_overdue_eur"), result.total_overdue_eur, EUR_FMT),
+        (translator.t("excel.kpi_total_debt"), result.total_net_debt_eur, eur_fmt),
+        (translator.t("excel.kpi_overdue_eur"), result.total_overdue_eur, eur_fmt),
         (translator.t("excel.kpi_overdue_pct"), result.overdue_pct, PCT_FMT),
-        (translator.t("excel.kpi_over_60d"), result.over_60d_eur, EUR_FMT),
+        (translator.t("excel.kpi_over_60d"), result.over_60d_eur, eur_fmt),
         (translator.t("excel.kpi_top5_share"), result.top5_share_pct, PCT_FMT),
         (translator.t("excel.kpi_call_today_count"), len(result.call_today), INT_FMT),
         (translator.t("excel.kpi_credit_hold_count"), len(result.credit_holds), INT_FMT),
@@ -132,7 +150,6 @@ def _build_resumen_sheet(
         c_val.alignment = Alignment(horizontal="right")
         c_val.border = CELL_BORDER
 
-    # Aging breakdown table (rows 12..19)
     ws["A12"] = translator.t("excel.aging_section_title")
     ws["A12"].font = SECTION_FONT
 
@@ -159,18 +176,16 @@ def _build_resumen_sheet(
                 cell.number_format = INT_FMT
                 cell.alignment = Alignment(horizontal="right")
             elif col_idx == 3:
-                cell.number_format = EUR_FMT
+                cell.number_format = eur_fmt
                 cell.alignment = Alignment(horizontal="right")
             elif col_idx == 4:
                 cell.number_format = PCT_FMT
                 cell.alignment = Alignment(horizontal="right")
 
-    # Bar chart next to KPIs/aging table (columns E..L)
     chart = BarChart()
     chart.type = "col"
     chart.style = 10
     chart.legend = None
-
     chart.title = translator.t("excel.chart_aging_title")
     setattr(chart.title, "overlay", False)
     chart.y_axis.title = translator.t("excel.chart_y_axis")
@@ -203,6 +218,7 @@ def _build_llamar_hoy_sheet(
 ) -> None:
     """Populate the 'Llamar hoy' action list sheet."""
     ws.title = translator.t("sheets.llamar_hoy")
+    eur_fmt = _eur_fmt(translator.locale)
     headers = [
         translator.t("excel.col_client"),
         translator.t("excel.col_phone"),
@@ -220,7 +236,7 @@ def _build_llamar_hoy_sheet(
         ws.append(
             [
                 item.client_name,
-                item.phone or "-",
+                item.phone or "—",
                 item.manager,
                 item.overdue_eur,
                 item.credits_eur,
@@ -236,16 +252,16 @@ def _build_llamar_hoy_sheet(
             cell.border = CELL_BORDER
             if fill is not None:
                 cell.fill = fill
-            if col_idx in (4, 5):
-                cell.number_format = EUR_FMT
+            if col_idx == 2:
+                cell.number_format = "@"
+            elif col_idx in (4, 5):
+                cell.number_format = eur_fmt
                 cell.alignment = Alignment(horizontal="right")
             elif col_idx == 6:
                 cell.number_format = INT_FMT
                 cell.alignment = Alignment(horizontal="right")
 
-    _autofit_columns(ws)
-    ws.freeze_panes = "B2"
-    _configure_print_a4(ws, fit_height=0, title_rows="1:1")
+    _finalize_table_sheet(ws, freeze_cell="B2")
 
 
 def _build_retener_credito_sheet(
@@ -255,6 +271,7 @@ def _build_retener_credito_sheet(
 ) -> None:
     """Populate the 'Retener crédito' recommendation sheet."""
     ws.title = translator.t("sheets.retener_credito")
+    eur_fmt = _eur_fmt(translator.locale)
     headers = [
         translator.t("excel.col_client"),
         translator.t("excel.col_manager"),
@@ -268,13 +285,14 @@ def _build_retener_credito_sheet(
     _style_header_row(ws, 1, len(headers))
 
     for row_idx, item in enumerate(result.credit_holds, start=2):
+        limit_val: Decimal | str = item.credit_limit_eur if item.credit_limit_eur > Decimal("0.00") else "—"
         ws.append(
             [
                 item.client_name,
                 item.manager,
                 item.net_debt_eur,
                 item.credits_eur,
-                item.credit_limit_eur,
+                limit_val,
                 item.excess_eur,
                 item.reason,
             ]
@@ -285,13 +303,13 @@ def _build_retener_credito_sheet(
             cell.font = REGULAR_FONT
             cell.border = CELL_BORDER
             cell.fill = fill
-            if col_idx in (3, 4, 5, 6):
-                cell.number_format = EUR_FMT
+            if col_idx in (3, 4, 5, 6) and isinstance(cell.value, Decimal):
+                cell.number_format = eur_fmt
                 cell.alignment = Alignment(horizontal="right")
+            elif col_idx == 5:
+                cell.alignment = Alignment(horizontal="center")
 
-    _autofit_columns(ws)
-    ws.freeze_panes = "A2"
-    _configure_print_a4(ws, fit_height=0, title_rows="1:1")
+    _finalize_table_sheet(ws, freeze_cell="A2")
 
 
 def _build_facturas_sheet(
@@ -301,6 +319,7 @@ def _build_facturas_sheet(
 ) -> None:
     """Populate the full open invoices ledger sheet."""
     ws.title = translator.t("sheets.facturas")
+    eur_fmt = _eur_fmt(translator.locale)
     headers = [
         translator.t("excel.col_doc_number"),
         translator.t("excel.col_client"),
@@ -325,8 +344,8 @@ def _build_facturas_sheet(
                 inv.document_number,
                 inv.contact_name,
                 ev.manager,
-                inv.issue_date.isoformat() if inv.issue_date else "—",
-                inv.due_date.isoformat() if inv.due_date else "—",
+                inv.issue_date if inv.issue_date is not None else "—",
+                inv.due_date if inv.due_date is not None else "—",
                 ev.days_overdue if ev.days_overdue is not None else "—",
                 translator.t(f"buckets.{ev.bucket}"),
                 yes_txt if ev.is_disputed else no_txt,
@@ -339,16 +358,17 @@ def _build_facturas_sheet(
             cell.border = CELL_BORDER
             if row_idx % 2 == 1:
                 cell.fill = ZEBRA_FILL
-            if col_idx == 6 and isinstance(cell.value, int):
+            if col_idx in (4, 5) and isinstance(cell.value, date):
+                cell.number_format = DATE_FMT
+                cell.alignment = Alignment(horizontal="center")
+            elif col_idx == 6 and isinstance(cell.value, int):
                 cell.number_format = INT_FMT
                 cell.alignment = Alignment(horizontal="right")
             elif col_idx == 9:
-                cell.number_format = EUR_FMT
+                cell.number_format = eur_fmt
                 cell.alignment = Alignment(horizontal="right")
 
-    _autofit_columns(ws)
-    ws.freeze_panes = "B2"
-    _configure_print_a4(ws, fit_height=0, title_rows="1:1")
+    _finalize_table_sheet(ws, freeze_cell="B2")
 
 
 def _build_calidad_sheet(
@@ -396,9 +416,7 @@ def _build_calidad_sheet(
                 cell.number_format = INT_FMT
                 cell.alignment = Alignment(horizontal="right")
 
-    _autofit_columns(ws)
-    ws.freeze_panes = "A2"
-    _configure_print_a4(ws, fit_height=0, title_rows="1:1")
+    _finalize_table_sheet(ws, freeze_cell="A2")
 
 
 def build_excel_report(
@@ -406,24 +424,15 @@ def build_excel_report(
     output_path: Path,
     company: str,
     translator: Translator,
+    currency: str = "EUR",
 ) -> Path:
-    """Generate the complete 5-sheet Excel workbook and save to output_path.
-
-    Args:
-        result: Completed AnalysisResult.
-        output_path: Destination .xlsx path.
-        company: Company display name.
-        translator: Active Translator.
-
-    Returns:
-        Saved output_path.
-    """
+    """Generate the complete 5-sheet Excel workbook and save to output_path."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
 
     ws_resumen = wb.active
     assert ws_resumen is not None
-    _build_resumen_sheet(ws_resumen, result, company, translator)
+    _build_resumen_sheet(ws_resumen, result, company, currency, translator)
     _build_llamar_hoy_sheet(wb.create_sheet(), result, translator)
     _build_retener_credito_sheet(wb.create_sheet(), result, translator)
     _build_facturas_sheet(wb.create_sheet(), result, translator)

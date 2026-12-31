@@ -5,6 +5,9 @@ open_invoices_target: 260
 overdue_ratio: 0.28
 partial_payment_ratio: 0.08
 credit_notes_count: 14
+vat_rate: "0.21"
+promises_count: 12
+disputes_count: 6
 
 holidays:
   fixed:

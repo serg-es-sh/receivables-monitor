@@ -28,16 +28,7 @@ def build_manager_message(
     result: AnalysisResult,
     translator: Translator,
 ) -> str:
-    """Format the daily Telegram message for a single sales manager.
-
-    Args:
-        manager: Sales manager name.
-        result: Completed AnalysisResult.
-        translator: Active Translator.
-
-    Returns:
-        Localized plain-text message.
-    """
+    """Format the daily Telegram message for a single sales manager."""
     my_calls: list[CallListItem] = [c for c in result.call_today if c.manager == manager]
     my_holds = [h.client_name for h in result.credit_holds if h.manager == manager]
 
@@ -82,10 +73,7 @@ def build_manager_message(
     if my_holds:
         lines.append("")
         lines.append(
-            translator.t(
-                "telegram.manager_hold_footer",
-                clients=", ".join(my_holds),
-            )
+            translator.t("telegram.manager_hold_footer", clients=", ".join(my_holds))
         )
 
     return "\n".join(lines)
@@ -96,17 +84,19 @@ def build_director_message(
     result: AnalysisResult,
     translator: Translator,
 ) -> str:
-    """Format the daily executive summary message for the director."""
+    """Format the daily executive summary message for the director, including unassigned clients."""
     header = translator.t(
         "telegram.director_header",
         weekday=_weekday_name(result.as_of, translator),
         date=result.as_of.strftime("%d/%m/%Y"),
+        director=director_name,
     )
     body = translator.t(
         "telegram.director_body",
         total_debt=translator.format_eur(result.total_net_debt_eur, decimals=0),
         overdue=translator.format_eur(result.total_overdue_eur, decimals=0),
-        overdue_pct=result.overdue_pct,
+        overdue_pct=translator.format_pct(result.overdue_pct, decimals=1),
+        days=result.over_60d_threshold_days,
         over_60d=translator.format_eur(result.over_60d_eur, decimals=0),
         call_count=len(result.call_today),
         hold_count=len(result.credit_holds),
@@ -114,10 +104,21 @@ def build_director_message(
     lines = [header, body]
 
     unassigned_calls = [c for c in result.call_today if c.manager == director_name]
+    hold_ids = {h.contact_id for h in result.credit_holds}
     if unassigned_calls:
-        lines.append(
-            translator.t("telegram.director_unassigned", count=len(unassigned_calls))
-        )
+        lines.append("")
+        lines.append(translator.t("telegram.director_unassigned", count=len(unassigned_calls)))
+        hold_tag = translator.t("telegram.director_unassigned_hold_tag")
+        for item in unassigned_calls:
+            line = translator.t(
+                "telegram.director_unassigned_item",
+                client=item.client_name,
+                amount=translator.format_eur(item.overdue_eur, decimals=0),
+                days=item.oldest_days,
+            )
+            if item.contact_id in hold_ids:
+                line += hold_tag
+            lines.append(line)
 
     return "\n".join(lines)
 
@@ -133,15 +134,7 @@ class TelegramNotifier:
         timeout_seconds: float = 10.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        """Initialize the Telegram notifier.
-
-        Args:
-            bot_token: Telegram Bot API token (never logged).
-            state_store: SQLite state store for idempotency.
-            translator: Active Translator.
-            timeout_seconds: HTTP request timeout.
-            transport: Optional httpx transport for testing.
-        """
+        """Initialize the Telegram notifier."""
         self._token = bot_token
         self._state = state_store
         self._t = translator
@@ -149,7 +142,7 @@ class TelegramNotifier:
         self._transport = transport
         logging.getLogger("httpx").setLevel(logging.WARNING)
         logging.getLogger("httpcore").setLevel(logging.WARNING)
-        
+
     def send_message(
         self,
         run_date: date,
@@ -158,18 +151,7 @@ class TelegramNotifier:
         text: str,
         force: bool = False,
     ) -> str:
-        """Send a Telegram message with idempotency and stuck-send protection.
-
-        Args:
-            run_date: Reference report date.
-            recipient: Logical recipient name (manager or director).
-            chat_id: Target Telegram chat_id.
-            text: Message body.
-            force: If True, resend even if already marked 'sent' today.
-
-        Returns:
-            Outcome string: 'sent', 'skipped_sent', or 'skipped_stuck'.
-        """
+        """Send a Telegram message with idempotency and stuck-send protection."""
         date_key = run_date.isoformat()
         existing = self._state.get_status(date_key, recipient)
 
@@ -199,13 +181,11 @@ class TelegramNotifier:
                 )
         except UserFacingError:
             raise
-        except Exception as exc:
-            # Leave status as 'sending' on network ambiguity or mark failed?
-            # Spec: status 'sending' is written before send; if it hangs/crashes mid-flight,
-            # next run warns and does not auto-resend.
+        except Exception:
+            # Suppress original httpx exception so bot token in URL never leaks via __cause__
             raise UserFacingError(
                 self._t.t("errors.telegram_send_failed", recipient=recipient)
-            ) from exc
+            ) from None
 
         self._state.mark_status(date_key, recipient, "sent")
         logger.info(self._t.t("cli.telegram_sent", recipient=recipient))

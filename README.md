@@ -44,3 +44,20 @@ pip install -r requirements.txt
 
 python generate_demo.py
 python -m mock_api --fail rate-limit,server-error
+```
+
+En una segunda terminal:
+
+```bash
+python -m receivables --source mock --date 2027-01-11 --locale es
+```
+
+El informe se guarda en `out/cobros_2027-01-11_es.xlsx` con 5 hojas (`Resumen`, `Llamar hoy`, `Retener crédito`, `Facturas`, `Calidad de datos`).
+
+Para activar el envío por Telegram, copie `.env.example` a `.env`, configure `TELEGRAM_BOT_TOKEN` y los `chat_id`, y ejecute con `--send`. Un segundo envío el mismo día se omite automáticamente gracias al registro en SQLite (`out/state.db`); use `--force` para forzar el reenvío.
+
+## Tests
+
+```bash
+pytest -v
+```

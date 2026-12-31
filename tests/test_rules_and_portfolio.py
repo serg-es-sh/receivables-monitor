@@ -150,6 +150,8 @@ def test_parse_money_cell_and_portfolio_audit(tmp_path: Path) -> None:
     """Text limits like '3.000 €' parse cleanly to Decimal and dirty cases are audited."""
     assert parse_money_cell("3.000 €") == (Decimal("3000.00"), True)
     assert parse_money_cell("12.500,75 €") == (Decimal("12500.75"), True)
+    assert parse_money_cell("3,000.50 €") == (Decimal("3000.50"), True)
+    assert parse_money_cell("3,000 €") == (Decimal("3000.00"), True)
     assert parse_money_cell(Decimal("4000")) == (Decimal("4000.00"), False)
     
     generate_demo_data(output_dir=tmp_path)

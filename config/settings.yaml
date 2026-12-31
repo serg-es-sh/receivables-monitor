@@ -6,13 +6,22 @@ api:
   page_limit: 100
   timeout_seconds: 15.0
   max_retries: 4
+  max_rate_limit_retries: 5
   backoff_base_seconds: 1.0
+
+telegram:
+  timeout_seconds: 10.0
 
 paths:
   portfolio_excel: "data/cartera_clientes.xlsx"
   mock_data_json: "data/mock_holded_data.json"
   output_dir: "out"
   state_db: "out/state.db"
+
+portfolio_sheets:
+  clients: "Clientes"
+  promises: "Promesas"
+  disputes: "Disputas"
 
 rules:
   min_overdue_to_call_eur: "50.00"

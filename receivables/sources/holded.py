@@ -20,29 +20,23 @@ from receivables.errors import (
 )
 from receivables.i18n import Translator
 from receivables.models import CreditNote, Invoice
+from receivables.portfolio import normalize_numeric_text
 
 logger = logging.getLogger(__name__)
 
 
 def _parse_decimal(raw: Any) -> Decimal:
     """Parse a Holded numeric string (dot or comma) directly into Decimal."""
-    text = str(raw).strip()
-    if "," in text and "." not in text:
-        text = text.replace(",", ".")
-    elif "," in text and "." in text:
-        text = text.replace(".", "").replace(",", ".")
+    normalized = normalize_numeric_text(str(raw))
     try:
-        return Decimal(text)
+        return Decimal(normalized)
     except InvalidOperation as exc:
         raise ValueError(f"Invalid decimal amount: {raw!r}") from exc
 
 
 def _to_base_eur(amount: Decimal, currency_change: Decimal) -> Decimal:
-    """Convert document currency amount to base EUR and round to cents."""
-    if currency_change == Decimal("0") or currency_change == Decimal("1"):
-        converted = amount
-    else:
-        converted = amount / currency_change
+    """Convert document currency amount to base currency and round to cents."""
+    converted = amount if currency_change in (Decimal("0"), Decimal("1")) else amount / currency_change
     return converted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
@@ -51,6 +45,17 @@ def _parse_date(raw: Any) -> date | None:
     if not raw:
         return None
     return date.fromisoformat(str(raw)[:10])
+
+
+def _parse_retry_after(raw: str | None, default: float = 1.0) -> float:
+    """Safely parse Retry-After header seconds with a positive fallback."""
+    if not raw:
+        return default
+    try:
+        val = float(raw.strip())
+        return val if val >= 0 else default
+    except ValueError:
+        return default
 
 
 class HoldedClient:
@@ -64,32 +69,23 @@ class HoldedClient:
         page_limit: int = 100,
         timeout_seconds: float = 15.0,
         max_retries: int = 4,
+        max_rate_limit_retries: int = 5,
         backoff_base_seconds: float = 1.0,
+        default_currency: str = "EUR",
         sleep_fn: Callable[[float], None] = time.sleep,
         jitter_fn: Callable[[], float] | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        """Initialize the Holded API client.
-
-        Args:
-            base_url: API root URL (production or local mock).
-            api_key: Bearer token (never logged).
-            translator: Active locale translator.
-            page_limit: Max items per page (1..200).
-            timeout_seconds: Per-request HTTP timeout.
-            max_retries: Max attempts on 5xx/timeout/transport errors.
-            backoff_base_seconds: Base delay for exponential backoff (1, 2, 4...).
-            sleep_fn: Injectable sleep function for deterministic tests.
-            jitter_fn: Injectable jitter generator returning seconds in [0, 0.5).
-            transport: Optional httpx transport (e.g. ASGITransport in tests).
-        """
+        """Initialize the Holded API client."""
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._t = translator
         self._page_limit = page_limit
         self._timeout = timeout_seconds
         self._max_retries = max_retries
+        self._max_rate_limit_retries = max_rate_limit_retries
         self._backoff_base = backoff_base_seconds
+        self._default_currency = default_currency
         self._sleep = sleep_fn
         self._jitter = jitter_fn or (lambda: random.uniform(0.0, 0.5))
         self._transport = transport
@@ -103,6 +99,20 @@ class HoldedClient:
             "X-Decimals": "2",
         }
 
+    def _sleep_for_retry(self, attempt: int, reason: str) -> None:
+        """Log a transient error and sleep with exponential backoff + jitter."""
+        delay = self._backoff_base * (2 ** (attempt - 1)) + self._jitter()
+        logger.warning(
+            self._t.t(
+                "cli.retry_wait",
+                reason=reason,
+                attempt=attempt,
+                max_attempts=self._max_retries,
+                seconds=delay,
+            )
+        )
+        self._sleep(delay)
+
     def _request_get(
         self,
         client: httpx.Client,
@@ -111,7 +121,7 @@ class HoldedClient:
     ) -> dict[str, Any]:
         """Execute a single GET request with retry and rate-limit handling."""
         attempt = 0
-        last_status = "network"
+        rate_limit_attempts = 0
 
         while True:
             try:
@@ -123,22 +133,12 @@ class HoldedClient:
                 )
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 attempt += 1
-                last_status = type(exc).__name__
+                reason = type(exc).__name__
                 if attempt >= self._max_retries:
                     raise ApiUnavailableError(
-                        self._t.t("errors.api_unavailable", attempts=attempt, status=last_status)
+                        self._t.t("errors.api_unavailable", attempts=attempt, status=reason)
                     ) from exc
-                delay = self._backoff_base * (2 ** (attempt - 1)) + self._jitter()
-                logger.warning(
-                    self._t.t(
-                        "cli.retry_wait",
-                        reason=last_status,
-                        attempt=attempt,
-                        max_attempts=self._max_retries,
-                        seconds=delay,
-                    )
-                )
-                self._sleep(delay)
+                self._sleep_for_retry(attempt, reason)
                 continue
 
             status = response.status_code
@@ -167,29 +167,23 @@ class HoldedClient:
                 remaining = response.headers.get("X-Api-Usage-Remaining")
                 if window == "month" or remaining == "0":
                     raise ApiQuotaExhaustedError(self._t.t("errors.api_429_month"))
-                retry_after = float(response.headers.get("Retry-After", "1"))
+                rate_limit_attempts += 1
+                if rate_limit_attempts > self._max_rate_limit_retries:
+                    raise ApiUnavailableError(
+                        self._t.t("errors.api_429_retries_exhausted", attempts=self._max_rate_limit_retries)
+                    )
+                retry_after = _parse_retry_after(response.headers.get("Retry-After"))
                 logger.warning(self._t.t("cli.rate_limit_wait", seconds=int(retry_after)))
                 self._sleep(retry_after)
                 continue
 
             if status >= 500:
                 attempt += 1
-                last_status = str(status)
                 if attempt >= self._max_retries:
                     raise ApiUnavailableError(
-                        self._t.t("errors.api_unavailable", attempts=attempt, status=last_status)
+                        self._t.t("errors.api_unavailable", attempts=attempt, status=str(status))
                     )
-                delay = self._backoff_base * (2 ** (attempt - 1)) + self._jitter()
-                logger.warning(
-                    self._t.t(
-                        "cli.retry_wait",
-                        reason=f"HTTP {status}",
-                        attempt=attempt,
-                        max_attempts=self._max_retries,
-                        seconds=delay,
-                    )
-                )
-                self._sleep(delay)
+                self._sleep_for_retry(attempt, f"HTTP {status}")
                 continue
 
             raise UserFacingError(
@@ -230,65 +224,37 @@ class HoldedClient:
 
         return items
 
+    def _parse_document_fields(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Parse common fields shared by Invoice and CreditNote."""
+        rate = _parse_decimal(raw.get("currency_change", "1") or "1")
+        return {
+            "id": str(raw["id"]),
+            "document_number": str(raw.get("document_number") or ""),
+            "contact_id": str(raw.get("contact_id") or ""),
+            "contact_name": str(raw.get("contact_name") or ""),
+            "issue_date": _parse_date(raw.get("date")),
+            "due_date": _parse_date(raw.get("due_date")),
+            "total": _to_base_eur(_parse_decimal(raw["total"]), rate),
+            "payments_total": _to_base_eur(_parse_decimal(raw.get("payments_total", "0")), rate),
+            "payments_pending": _to_base_eur(_parse_decimal(raw["payments_pending"]), rate),
+            "currency": str(raw.get("currency") or self._default_currency),
+            "currency_change": rate,
+            "status": str(raw.get("status") or "pending"),
+            "tags": tuple(str(t) for t in (raw.get("tags") or [])),
+        }
+
     def fetch_invoices(self) -> list[Invoice]:
         """Fetch all approved outstanding sales invoices."""
         raw_items = self._paginate(
             "/api/v2/invoices",
-            {
-                "status": "outstanding",
-                "approval_status": "approved",
-                "sort": "dueDate",
-            },
+            {"status": "outstanding", "approval_status": "approved", "sort": "dueDate"},
         )
-        invoices: list[Invoice] = []
-        for raw in raw_items:
-            rate = _parse_decimal(raw.get("currency_change", "1") or "1")
-            invoices.append(
-                Invoice(
-                    id=str(raw["id"]),
-                    document_number=str(raw.get("document_number") or ""),
-                    contact_id=str(raw.get("contact_id") or ""),
-                    contact_name=str(raw.get("contact_name") or ""),
-                    issue_date=_parse_date(raw.get("date")),
-                    due_date=_parse_date(raw.get("due_date")),
-                    total=_to_base_eur(_parse_decimal(raw["total"]), rate),
-                    payments_total=_to_base_eur(_parse_decimal(raw.get("payments_total", "0")), rate),
-                    payments_pending=_to_base_eur(_parse_decimal(raw["payments_pending"]), rate),
-                    currency=str(raw.get("currency") or "EUR"),
-                    currency_change=rate,
-                    status=str(raw.get("status") or "pending"),
-                    tags=tuple(str(t) for t in (raw.get("tags") or [])),
-                )
-            )
-        return invoices
+        return [Invoice(**self._parse_document_fields(raw)) for raw in raw_items]
 
     def fetch_credit_notes(self) -> list[CreditNote]:
         """Fetch all approved outstanding credit notes (abonos)."""
         raw_items = self._paginate(
             "/api/v2/credit-notes",
-            {
-                "status": "outstanding",
-                "approval_status": "approved",
-            },
+            {"status": "outstanding", "approval_status": "approved"},
         )
-        notes: list[CreditNote] = []
-        for raw in raw_items:
-            rate = _parse_decimal(raw.get("currency_change", "1") or "1")
-            notes.append(
-                CreditNote(
-                    id=str(raw["id"]),
-                    document_number=str(raw.get("document_number") or ""),
-                    contact_id=str(raw.get("contact_id") or ""),
-                    contact_name=str(raw.get("contact_name") or ""),
-                    issue_date=_parse_date(raw.get("date")),
-                    due_date=_parse_date(raw.get("due_date")),
-                    total=_to_base_eur(_parse_decimal(raw["total"]), rate),
-                    payments_total=_to_base_eur(_parse_decimal(raw.get("payments_total", "0")), rate),
-                    payments_pending=_to_base_eur(_parse_decimal(raw["payments_pending"]), rate),
-                    currency=str(raw.get("currency") or "EUR"),
-                    currency_change=rate,
-                    status=str(raw.get("status") or "pending"),
-                    tags=tuple(str(t) for t in (raw.get("tags") or [])),
-                )
-            )
-        return notes
+        return [CreditNote(**self._parse_document_fields(raw)) for raw in raw_items]

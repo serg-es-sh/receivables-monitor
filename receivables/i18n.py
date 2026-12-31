@@ -75,6 +75,23 @@ class Translator:
             return f"{formatted} €"
         return f"€{raw}"
 
+    def format_pct(self, value: Decimal, decimals: int = 1) -> str:
+        """Format a Decimal percentage with locale decimal separator.
+
+        Args:
+            value: Percentage value (e.g. Decimal('28.5')).
+            decimals: Number of decimal places.
+
+        Returns:
+            Formatted string, e.g. '28,5%' (es) or '28.5%' (en).
+        """
+        quant = Decimal("1") if decimals == 0 else Decimal(f"0.{'0' * (decimals - 1)}1")
+        rounded = value.quantize(quant, rounding=ROUND_HALF_UP)
+        raw = f"{rounded:.{decimals}f}"
+        if self.locale == "es":
+            raw = raw.replace(".", ",")
+        return f"{raw}%"
+
     def keys(self) -> set[str]:
         """Return all available translation keys."""
         return set(self._messages.keys())

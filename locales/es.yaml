@@ -3,10 +3,10 @@ errors:
   api_402: "Error 402: su plan actual de Holded no incluye acceso a la API. Revise su tarifa."
   api_403: "Error 403: permisos insuficientes en la clave de API (se requiere sales:invoices.read)."
   api_429_month: "Error 429: cuota mensual de la API agotada. Ejecución detenida sin reintentos."
+  api_429_retries_exhausted: "Error 429: límite por minuto persistente tras {attempts} reintentos. Ejecución detenida."
   api_unavailable: "Error de conexión con la API tras {attempts} intentos (código: {status}). No se ha generado el informe."
   api_cursor_loop: "Error de paginación: cursor repetido en {endpoint}. Ejecución detenida."
   api_bad_payload: "Error de formato en la respuesta de la API ({endpoint})."
-  api_non_get: "Operación bloqueada: el cliente solo permite peticiones GET de lectura."
   missing_api_key: "Falta HOLDED_API_KEY en las variables de entorno."
   portfolio_not_found: "No se encontró el archivo de cartera: {path}"
   portfolio_missing_sheet: "Falta la hoja obligatoria '{sheet}' en cartera_clientes.xlsx."
@@ -66,9 +66,12 @@ sheets:
   facturas: "Facturas"
   calidad_datos: "Calidad de datos"
 
+roles:
+  director: "Dirección"
+
 excel:
   report_title: "Control de Cobros y Riesgo de Crédito · {company}"
-  report_subtitle: "Fecha de referencia: {date} · Moneda: EUR"
+  report_subtitle: "Fecha de referencia: {date} · Moneda: {currency}"
   kpi_total_debt: "Deuda total neta"
   kpi_overdue_eur: "Importe vencido"
   kpi_overdue_pct: "% vencido"
@@ -115,6 +118,8 @@ telegram:
   manager_item: "{idx}. {client} — {amount}, {days} días"
   manager_promise_note: "   Prometió pagar el {date}. No consta el cobro."
   manager_hold_footer: "No servir a crédito sin consultar: {clients}"
-  director_header: "Resumen Cobros · {weekday} {date} · Dirección"
-  director_body: "Deuda neta: {total_debt}\nVencido: {overdue} ({overdue_pct:.1f}%)\nVencido > 60 días: {over_60d}\nClientes a llamar hoy: {call_count}\nRetener crédito: {hold_count}"
-  director_unassigned: "Clientes sin comercial asignado: {count}"
+  director_header: "Resumen Cobros · {weekday} {date} · {director}"
+  director_body: "Deuda neta: {total_debt}\nVencido: {overdue} ({overdue_pct})\nVencido > {days} días: {over_60d}\nClientes a llamar hoy: {call_count}\nRetener crédito: {hold_count}"
+  director_unassigned: "Clientes sin comercial asignado ({count}):"
+  director_unassigned_item: "- {client} — {amount}, {days} días"
+  director_unassigned_hold_tag: " [Retener crédito]"

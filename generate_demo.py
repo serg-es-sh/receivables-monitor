@@ -152,6 +152,7 @@ def generate_demo_data(
     overdue_ratio = float(gen_cfg["overdue_ratio"])
     partial_ratio = float(gen_cfg["partial_payment_ratio"])
     credit_notes_count = int(gen_cfg["credit_notes_count"])
+    vat_rate = Decimal(str(gen_cfg.get("vat_rate", "0.21")))
     dirty_cfg: dict[str, int] = gen_cfg["dirty_cases"]
 
     # 1. Generate clients with realistic B2B names and correlated credit limits
@@ -195,7 +196,7 @@ def generate_demo_data(
     invoices: list[dict[str, Any]] = []
     overdue_count = int(round(open_invoices_target * overdue_ratio))
     invoice_seq = 1001
-
+    
     for i in range(open_invoices_target):
         client = rng.choice(clients)
         is_overdue = i < overdue_count
@@ -230,11 +231,12 @@ def generate_demo_data(
         )
 
         # Realistic total around client's avg_order (with 21% IVA)
+        
         factor = Decimal(str(round(rng.uniform(0.65, 1.45), 2)))
         subtotal = _d2(client["avg_order"] * factor)
-        tax = _d2(subtotal * Decimal("0.21"))
+        tax = _d2(subtotal * vat_rate)
         total = _d2(subtotal + tax)
-
+        
         if rng.random() < partial_ratio:
             paid_ratio = Decimal(str(round(rng.uniform(0.20, 0.70), 2)))
             payments_total = _d2(total * paid_ratio)
@@ -290,7 +292,7 @@ def generate_demo_data(
             floating_holidays,
             direction=-1,
         )
-        amount = _d2(Decimal(rng.randint(80, 480)) * Decimal("1.21"))
+        amount = _d2(Decimal(rng.randint(80, 480)) * (Decimal("1") + vat_rate))
         credit_notes.append(
             {
                 "id": f"69000000000000000000{idx:04d}",
@@ -360,9 +362,10 @@ def generate_demo_data(
         }
     )
     promises_rows: list[list[Any]] = []
-    chosen_promise_clients = rng.sample(overdue_client_ids, k=min(12, len(overdue_client_ids)))
+    promises_count = int(gen_cfg.get("promises_count", 12))
+    chosen_promise_clients = rng.sample(overdue_client_ids, k=min(promises_count, len(overdue_client_ids)))
     for idx, cid in enumerate(chosen_promise_clients):
-        if idx < 6:
+        if idx < promises_count // 2:
             # Broken promise (date in the past)
             p_date = shift_to_working_day(
                 as_of - timedelta(days=rng.randint(2, 8)),
@@ -382,13 +385,14 @@ def generate_demo_data(
         promises_rows.append([cid, p_date.isoformat(), p_amount, rng.choice(PROMISE_NOTES)])
 
     # 6. Disputes (open overdue invoices + dirty disputes on already-paid invoices)
+    disputes_count = int(gen_cfg.get("disputes_count", 6))
     overdue_invoice_nums = [
         inv["document_number"]
         for inv in invoices
         if inv["due_date"] is not None and date.fromisoformat(inv["due_date"]) < as_of
     ]
     disputes_rows: list[list[Any]] = []
-    for doc_num in rng.sample(overdue_invoice_nums, k=min(6, len(overdue_invoice_nums))):
+    for doc_num in rng.sample(overdue_invoice_nums, k=min(disputes_count, len(overdue_invoice_nums))):
         disputes_rows.append([doc_num, rng.choice(DISPUTE_REASONS)])
 
     paid_disputes_n = int(dirty_cfg["dispute_on_paid_invoice_count"])

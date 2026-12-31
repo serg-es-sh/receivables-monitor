@@ -231,3 +231,19 @@ def test_only_get_requests_and_no_secrets_in_logs(caplog: pytest.LogCaptureFixtu
     log_text = caplog.text
     assert secret_key not in log_text
     assert "Talleres Secretos" not in log_text
+
+def test_persistent_429_minute_stops_after_max_retries() -> None:
+    """Persistent per-minute 429 stops after max_rate_limit_retries instead of looping forever."""
+    sleeps: list[float] = []
+    app = create_app(payload_override=_sample_dataset(5), fail_modes={"rate-limit-always"})
+    client = HoldedClient(
+        base_url="http://test",
+        api_key="super-secret-key",
+        translator=Translator("es"),
+        max_rate_limit_retries=3,
+        sleep_fn=sleeps.append,
+        transport=SyncASGITransport(app),
+    )
+    with pytest.raises(ApiUnavailableError):
+        client.fetch_invoices()
+    assert sleeps == [1.0, 1.0, 1.0]

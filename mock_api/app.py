@@ -74,6 +74,13 @@ def create_app(
                     "Retry-After": "86400",
                 },
             )
+        if "rate-limit-always" in modes:
+            return _problem(
+                429,
+                "Too many requests",
+                "Persistent per-minute rate limit",
+                headers={"X-RateLimit-Window": "minute", "Retry-After": "1"},
+            )
         if "server-error-always" in modes:
             return _problem(500, "Internal Server Error", "Simulated persistent failure")
         if "rate-limit" in modes and state["rate_limit_hits"] == 0:
@@ -128,21 +135,21 @@ def create_app(
             formatted.append(copy)
         return formatted
 
-    @app.get("/api/v2/invoices")
-    def list_invoices(
+    def _handle_list(
         request: Request,
-        status: str | None = Query(default=None),
-        approval_status: str | None = Query(default=None),
-        sort: str | None = Query(default=None),
-        limit: int = Query(default=50),
-        cursor: str | None = Query(default=None),
-        x_number_format: str | None = Header(default=None, alias="X-Number-Format"),
+        collection_key: str,
+        status: str | None,
+        approval_status: str | None,
+        sort: str | None,
+        limit: int,
+        cursor: str | None,
+        x_number_format: str | None,
     ) -> JSONResponse:
         fault = _check_faults(request)
         if fault is not None:
             return fault
 
-        items: list[dict[str, Any]] = list(dataset.get("invoices", []))
+        items: list[dict[str, Any]] = list(dataset.get(collection_key, []))
         if status == "outstanding":
             items = [i for i in items if i.get("status") in ("pending", "partial")]
         if approval_status is not None:
@@ -162,6 +169,19 @@ def create_app(
             }
         )
 
+    @app.get("/api/v2/invoices")
+    def list_invoices(
+        request: Request,
+        status: str | None = Query(default=None),
+        approval_status: str | None = Query(default=None),
+        sort: str | None = Query(default=None),
+        limit: int = Query(default=50),
+        cursor: str | None = Query(default=None),
+        x_number_format: str | None = Header(default=None, alias="X-Number-Format"),
+    ) -> JSONResponse:
+        """List sales invoices with filtering and cursor pagination."""
+        return _handle_list(request, "invoices", status, approval_status, sort, limit, cursor, x_number_format)
+
     @app.get("/api/v2/credit-notes")
     def list_credit_notes(
         request: Request,
@@ -171,26 +191,7 @@ def create_app(
         cursor: str | None = Query(default=None),
         x_number_format: str | None = Header(default=None, alias="X-Number-Format"),
     ) -> JSONResponse:
-        fault = _check_faults(request)
-        if fault is not None:
-            return fault
-
-        items: list[dict[str, Any]] = list(dataset.get("credit_notes", []))
-        if status == "outstanding":
-            items = [i for i in items if i.get("status") in ("pending", "partial")]
-        if approval_status is not None:
-            items = [i for i in items if i.get("approval_status", "approved") == approval_status]
-
-        result = _paginate(items, limit, cursor)
-        if isinstance(result, JSONResponse):
-            return result
-        page, has_more, next_cursor = result
-        return JSONResponse(
-            content={
-                "items": _format_money_fields(page, x_number_format),
-                "has_more": has_more,
-                "cursor": next_cursor,
-            }
-        )
-
+        """List credit notes with filtering and cursor pagination."""
+        return _handle_list(request, "credit_notes", status, approval_status, None, limit, cursor, x_number_format)
+    
     return app

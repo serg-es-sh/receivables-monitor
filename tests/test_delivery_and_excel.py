@@ -17,7 +17,7 @@ from receivables.__main__ import run_pipeline
 from receivables.errors import ApiUnavailableError
 from receivables.i18n import Translator
 from receivables.models import ClientRecord, Invoice, PortfolioData
-from receivables.notifier import TelegramNotifier, build_manager_message
+from receivables.notifier import TelegramNotifier, build_manager_message, build_director_message
 from receivables.rules import analyze_receivables
 from receivables.state import DeliveryStateStore
 from tests.test_holded_client import SyncASGITransport
@@ -27,10 +27,12 @@ class FakeTelegramTransport(httpx.BaseTransport):
     """In-memory mock transport for Telegram Bot API."""
 
     def __init__(self, status_code: int = 200) -> None:
+        """Initialize the fake transport."""
         self.status_code = status_code
         self.sent_payloads: list[bytes] = []
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        """Record the request payload and returns a simulated Telegram API response."""
         self.sent_payloads.append(request.content)
         return httpx.Response(status_code=self.status_code, json={"ok": self.status_code == 200})
 
@@ -140,3 +142,24 @@ def test_persistent_500_creates_no_report(tmp_path: Path) -> None:
             api_transport=SyncASGITransport(app),
         )
     assert not out_file.exists()
+
+
+def test_director_message_lists_unassigned_clients() -> None:
+    """Director receives summary plus explicit list of clients without an assigned manager."""
+    as_of = date(2027, 1, 11)
+    invoices = [
+        Invoice(
+            "i1", "FAC-1", "c_erp_only", "Construcciones Sin Gestor",
+            date(2026, 9, 1), date(2026, 10, 1),
+            Decimal("1200.00"), Decimal("0.00"), Decimal("1200.00"),
+            "EUR", Decimal("1"), "pending",
+        ),
+    ]
+    t = Translator("es")
+    director_name = t.t("roles.director")
+    res = analyze_receivables(invoices, [], PortfolioData(), as_of, t)
+    msg = build_director_message(director_name, res, t)
+
+    assert "Construcciones Sin Gestor" in msg
+    assert "[Retener crédito]" in msg
+    assert "100,0%" in msg

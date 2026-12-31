@@ -3,10 +3,10 @@ errors:
   api_402: "Error 402: your current Holded plan does not include API access. Check your subscription."
   api_403: "Error 403: insufficient API key permissions (sales:invoices.read is required)."
   api_429_month: "Error 429: monthly API quota exhausted. Stopped without retries."
+  api_429_retries_exhausted: "Error 429: persistent per-minute rate limit after {attempts} retries. Execution stopped."
   api_unavailable: "API connection failed after {attempts} attempts (status: {status}). Report was not generated."
   api_cursor_loop: "Pagination error: repeated cursor on {endpoint}. Execution stopped."
   api_bad_payload: "Malformed API response payload ({endpoint})."
-  api_non_get: "Blocked operation: client only allows read-only GET requests."
   missing_api_key: "Missing HOLDED_API_KEY in environment variables."
   portfolio_not_found: "Portfolio workbook not found: {path}"
   portfolio_missing_sheet: "Missing required sheet '{sheet}' in cartera_clientes.xlsx."
@@ -66,9 +66,12 @@ sheets:
   facturas: "Invoices"
   calidad_datos: "Data quality"
 
+roles:
+  director: "Director"
+
 excel:
   report_title: "Receivables & Credit Risk Monitor · {company}"
-  report_subtitle: "Reference date: {date} · Currency: EUR"
+  report_subtitle: "Reference date: {date} · Currency: {currency}"
   kpi_total_debt: "Total net receivables"
   kpi_overdue_eur: "Overdue amount"
   kpi_overdue_pct: "% overdue"
@@ -115,6 +118,8 @@ telegram:
   manager_item: "{idx}. {client} — {amount}, {days} days"
   manager_promise_note: "   Promised to pay on {date}. Payment not received."
   manager_hold_footer: "Do not ship on credit without approval: {clients}"
-  director_header: "Collections Summary · {weekday} {date} · Director"
-  director_body: "Net receivables: {total_debt}\nOverdue: {overdue} ({overdue_pct:.1f}%)\nOverdue > 60 days: {over_60d}\nClients to call today: {call_count}\nCredit holds: {hold_count}"
-  director_unassigned: "Clients without assigned manager: {count}"
+  director_header: "Collections Summary · {weekday} {date} · {director}"
+  director_body: "Net receivables: {total_debt}\nOverdue: {overdue} ({overdue_pct})\nOverdue > {days} days: {over_60d}\nClients to call today: {call_count}\nCredit holds: {hold_count}"
+  director_unassigned: "Clients without assigned manager ({count}):"
+  director_unassigned_item: "- {client} — {amount}, {days} days"
+  director_unassigned_hold_tag: " [Credit hold]"

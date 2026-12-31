@@ -151,11 +151,16 @@ class TelegramNotifier:
         text: str,
         force: bool = False,
     ) -> str:
-        """Send a Telegram message with idempotency and stuck-send protection."""
+        """Send a Telegram message with idempotency and stuck-send protection.
+
+        A message whose delivery is uncertain (e.g. read timeout) stays in 'sending' and is
+        only repeated with force=True. If the connection was never established, nothing was
+        delivered, so the attempt is stored as 'failed' and the next run may retry it.
+        """
         date_key = run_date.isoformat()
         existing = self._state.get_status(date_key, recipient)
 
-        if existing == "sending":
+        if existing == "sending" and not force:
             logger.warning(
                 self._t.t("cli.telegram_skipped_stuck", recipient=recipient, date=date_key)
             )
@@ -181,6 +186,11 @@ class TelegramNotifier:
                 )
         except UserFacingError:
             raise
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            self._state.mark_status(date_key, recipient, "failed")
+            raise UserFacingError(
+                self._t.t("errors.telegram_send_failed", recipient=recipient)
+            ) from None
         except Exception:
             # Suppress original httpx exception so bot token in URL never leaks via __cause__
             raise UserFacingError(

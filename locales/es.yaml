@@ -13,6 +13,7 @@ errors:
   portfolio_not_found: "No se encontró el archivo de cartera: {path}"
   portfolio_missing_sheet: "Falta la hoja obligatoria '{sheet}' en cartera_clientes.xlsx."
   telegram_send_failed: "No se pudo enviar el mensaje de Telegram al destinatario '{recipient}'."
+  telegram_partial_failure: "Telegram: envío fallido a {recipients}. El informe Excel y los demás envíos no se ven afectados."
   missing_telegram_token: "Falta TELEGRAM_BOT_TOKEN en .env para enviar notificaciones."
 
 cli:
@@ -23,8 +24,9 @@ cli:
   fetched_summary: "Datos cargados: {invoices} facturas, {credit_notes} abonos."
   report_saved: "Informe Excel guardado en: {path}"
   telegram_skipped_sent: "Telegram omitido para {recipient}: ya enviado hoy ({date}). Use --force para reenviar."
-  telegram_skipped_stuck: "Aviso: envío previo pendiente ('sending') para {recipient} ({date}). No se reenvía automáticamente."
+  telegram_skipped_stuck: "Aviso: no consta si llegó el envío anterior a {recipient} ({date}). Compruebe el chat y use --force para reenviar."
   telegram_sent: "Telegram enviado a {recipient}."
+  telegram_no_chat: "Telegram omitido para {recipient}: falta {variable} en .env."
   telegram_dry_run: "Envío por Telegram desactivado (use --send para enviar)."
 
 buckets:

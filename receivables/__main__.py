@@ -79,7 +79,11 @@ def _dispatch_telegram(
     force_send: bool,
     telegram_transport: httpx.BaseTransport | None = None,
 ) -> None:
-    """Send daily Telegram messages to managers and director with CLI status feedback."""
+    """Send daily Telegram messages to managers and director with CLI status feedback.
+
+    One failing recipient never blocks the others: failures are collected and raised
+    together at the end, so the process still exits with a non-zero code.
+    """
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if not bot_token:
         raise UserFacingError(translator.t("errors.missing_telegram_token"))
@@ -108,20 +112,40 @@ def _dispatch_telegram(
         elif outcome == "skipped_stuck":
             print(translator.t("cli.telegram_skipped_stuck", recipient=recipient, date=as_of.isoformat()))
 
-    for mgr in cfg["managers"]:
-        mgr_name = str(mgr["name"])
-        chat_id = os.getenv(str(mgr["chat_id_env"]), "").strip()
-        if not chat_id:
-            continue
-        msg = build_manager_message(mgr_name, analysis, translator)
-        outcome = notifier.send_message(as_of, mgr_name, chat_id, msg, force=force_send)
-        _report_outcome(mgr_name, outcome)
+    messages: list[tuple[str, str, str]] = [
+        (
+            str(mgr["name"]),
+            str(mgr["chat_id_env"]),
+            build_manager_message(str(mgr["name"]), analysis, translator),
+        )
+        for mgr in cfg["managers"]
+    ]
+    messages.append(
+        (
+            director_name,
+            str(cfg["director"]["chat_id_env"]),
+            build_director_message(director_name, analysis, translator),
+        )
+    )
 
-    dir_chat = os.getenv(str(cfg["director"]["chat_id_env"]), "").strip()
-    if dir_chat:
-        dir_msg = build_director_message(director_name, analysis, translator)
-        outcome = notifier.send_message(as_of, director_name, dir_chat, dir_msg, force=force_send)
-        _report_outcome(director_name, outcome)
+    failed: list[str] = []
+    for recipient, chat_env, text in messages:
+        chat_id = os.getenv(chat_env, "").strip()
+        if not chat_id:
+            print(translator.t("cli.telegram_no_chat", recipient=recipient, variable=chat_env))
+            continue
+        try:
+            outcome = notifier.send_message(as_of, recipient, chat_id, text, force=force_send)
+        except UserFacingError as exc:
+            print(str(exc), file=sys.stderr)
+            failed.append(recipient)
+            continue
+        _report_outcome(recipient, outcome)
+
+    if failed:
+        raise UserFacingError(
+            translator.t("errors.telegram_partial_failure", recipients=", ".join(failed))
+        )
 
 
 def run_pipeline(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date
 from decimal import Decimal
@@ -13,8 +14,9 @@ from openpyxl import load_workbook
 
 from generate_demo import generate_demo_data
 from mock_api.app import create_app
+import receivables.__main__ as cli
 from receivables.__main__ import run_pipeline
-from receivables.errors import ApiUnavailableError
+from receivables.errors import ApiUnavailableError, UserFacingError
 from receivables.i18n import Translator
 from receivables.models import ClientRecord, Invoice, PortfolioData
 from receivables.notifier import TelegramNotifier, build_manager_message, build_director_message
@@ -60,8 +62,9 @@ def test_telegram_idempotency_and_stuck_sending(
         # Simulate a crash mid-send leaving 'sending' in SQLite
         store.mark_status(run_day.isoformat(), "Carlos", "sending")
         assert notifier.send_message(run_day, "Carlos", "chat_2", "Hola Carlos") == "skipped_stuck"
+        assert notifier.send_message(run_day, "Carlos", "chat_2", "Hola Carlos", force=True) == "sent"
 
-    assert len(transport.sent_payloads) == 2
+    assert len(transport.sent_payloads) == 3
     assert secret_token not in caplog.text
 
 
@@ -163,3 +166,60 @@ def test_director_message_lists_unassigned_clients() -> None:
     assert "Construcciones Sin Gestor" in msg
     assert "[Retener crédito]" in msg
     assert "100,0%" in msg
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status"),
+    [(httpx.ConnectError("dns"), "failed"), (httpx.ReadTimeout("slow"), "sending")],
+)
+def test_connection_failure_is_retryable_but_uncertain_delivery_is_not(
+    tmp_path: Path, error: Exception, expected_status: str
+) -> None:
+    """Never-connected attempts may be retried; a read timeout may have been delivered."""
+
+    def _raise(_request: httpx.Request) -> httpx.Response:
+        """Simulate a transport-level failure."""
+        raise error
+
+    store = DeliveryStateStore(tmp_path / "state.db")
+    notifier = TelegramNotifier("T", store, Translator("es"), transport=httpx.MockTransport(_raise))
+    with pytest.raises(UserFacingError):
+        notifier.send_message(date(2027, 1, 11), "Marta", "1", "Hola")
+    assert store.get_status("2027-01-11", "Marta") == expected_status
+
+
+def test_one_bad_chat_id_does_not_block_other_recipients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Remaining managers and the director still get their message; the run ends with an error."""
+    chats = {"MARTA": "bad", "CARLOS": "2", "LUCIA": "", "JAVIER": "4"}
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "T")
+    for name, chat in chats.items():
+        monkeypatch.setenv(f"TELEGRAM_CHAT_MANAGER_{name}", chat)
+    monkeypatch.setenv("TELEGRAM_CHAT_DIRECTOR", "5")
+    monkeypatch.setattr(
+        cli, "DeliveryStateStore", lambda _path: DeliveryStateStore(tmp_path / "state.db")
+    )
+    reached: list[str] = []
+
+    def _telegram(request: httpx.Request) -> httpx.Response:
+        """Reject only the invalid chat."""
+        chat_id = json.loads(request.content)["chat_id"]
+        reached.append(chat_id)
+        return httpx.Response(400 if chat_id == "bad" else 200, json={})
+
+    generate_demo_data()
+    out_file = tmp_path / "report.xlsx"
+    with pytest.raises(UserFacingError, match="Marta"):
+        run_pipeline(
+            source="mock",
+            as_of=date(2027, 1, 11),
+            locale="es",
+            send_telegram=True,
+            output_path=out_file,
+            api_transport=SyncASGITransport(create_app()),
+            telegram_transport=httpx.MockTransport(_telegram),
+        )
+    assert reached == ["bad", "2", "4", "5"]
+    assert out_file.exists()
+    assert "TELEGRAM_CHAT_MANAGER_LUCIA" in capsys.readouterr().out

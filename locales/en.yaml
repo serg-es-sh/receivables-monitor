@@ -13,6 +13,7 @@ errors:
   portfolio_not_found: "Portfolio workbook not found: {path}"
   portfolio_missing_sheet: "Missing required sheet '{sheet}' in cartera_clientes.xlsx."
   telegram_send_failed: "Failed to send Telegram message to recipient '{recipient}'."
+  telegram_partial_failure: "Telegram: delivery failed for {recipients}. The Excel report and other messages are not affected."
   missing_telegram_token: "Missing TELEGRAM_BOT_TOKEN in .env to send notifications."
   
 cli:
@@ -23,8 +24,9 @@ cli:
   fetched_summary: "Data loaded: {invoices} invoices, {credit_notes} credit notes."
   report_saved: "Excel report saved to: {path}"
   telegram_skipped_sent: "Telegram skipped for {recipient}: already sent today ({date}). Use --force to resend."
-  telegram_skipped_stuck: "Warning: previous send stuck in 'sending' for {recipient} ({date}). Not resending automatically."
+  telegram_skipped_stuck: "Warning: unknown whether the previous message reached {recipient} ({date}). Check the chat and use --force to resend."
   telegram_sent: "Telegram sent to {recipient}."
+  telegram_no_chat: "Telegram skipped for {recipient}: {variable} is missing in .env."
   telegram_dry_run: "Telegram delivery disabled (pass --send to deliver)."
 
 buckets:

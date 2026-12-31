@@ -208,7 +208,7 @@ def _build_resumen_sheet(
     ws.column_dimensions["A"].width = 34
     ws.column_dimensions["B"].width = 18
     ws.freeze_panes = "A4"
-    _configure_print_a4(ws, fit_height=1, print_area="A1:L22")
+    _configure_print_a4(ws, fit_height=1, print_area="A1:O24")
 
 
 def _build_llamar_hoy_sheet(

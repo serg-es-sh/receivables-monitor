@@ -134,6 +134,7 @@ class AnalysisResult:
     call_today: list[CallListItem]
     credit_holds: list[CreditHoldItem]
     evaluated_invoices: list[EvaluatedInvoice]
+    max_clients_per_message: int = 10
     audit_events: list[AuditEvent] = field(default_factory=list)
 
 
@@ -183,6 +184,27 @@ def _evaluate_invoices(
     return evaluated, no_due_ids, erp_missing_client_ids, open_doc_numbers
 
 
+def _uncovered_by_promises(
+    claimable: Decimal,
+    promises: list[PaymentPromise],
+    as_of: date,
+) -> Decimal:
+    """Return the overdue amount not covered by promises that are still in force.
+
+    Args:
+        claimable: Overdue amount to claim, net of credit notes.
+        promises: All payment promises of the client.
+        as_of: Reference date; promises dated today or later are in force.
+
+    Returns:
+        Remaining amount, never negative. A promise without amount covers everything.
+    """
+    active = [p for p in promises if p.promise_date >= as_of]
+    if any(p.amount <= ZERO for p in active):
+        return ZERO
+    return max(claimable - sum((p.amount for p in active), ZERO), ZERO)
+
+
 def _evaluate_clients(
     evaluated: list[EvaluatedInvoice],
     credits_by_client: dict[str, Decimal],
@@ -228,16 +250,21 @@ def _evaluate_clients(
         oldest_days = max((e.days_overdue or 0 for e in undisputed_overdue), default=0)
 
         c_promises: list[PaymentPromise] = portfolio.promises.get(cid, [])
-        has_active_promise = any(p.promise_date >= as_of for p in c_promises)
+        # Credit notes offset the oldest debt first: do not chase what we owe the client
+        claimable = max(_d2(undisputed_overdue_sum - credits), ZERO)
+        uncovered = _uncovered_by_promises(claimable, c_promises, as_of)
         broken_promises = [p for p in c_promises if p.promise_date < as_of]
         latest_broken = max((p.promise_date for p in broken_promises), default=None)
 
-        if undisputed_overdue_sum >= cfg.min_overdue_to_call_eur and not has_active_promise:
-            reason = (
-                translator.t("reasons.call_broken_promise", date=latest_broken.strftime("%d/%m"))
-                if latest_broken is not None
-                else translator.t("reasons.call_overdue", days=oldest_days)
-            )
+        if uncovered > ZERO and uncovered >= cfg.min_overdue_to_call_eur:
+            if latest_broken is not None:
+                reason = translator.t("reasons.call_broken_promise", date=latest_broken.strftime("%d/%m"))
+            elif uncovered < claimable:
+                reason = translator.t(
+                    "reasons.call_partial_promise", amount=translator.format_eur(uncovered)
+                )
+            else:
+                reason = translator.t("reasons.call_overdue", days=oldest_days)
             raw_call_items.append(
                 CallListItem(
                     contact_id=cid,
@@ -270,7 +297,9 @@ def _evaluate_clients(
             else ZERO
         )
         over_limit = excess > ZERO
-        over_days_trigger = over_threshold_undisputed >= cfg.credit_hold_overdue_eur
+        over_days_trigger = (
+            max(over_threshold_undisputed - credits, ZERO) >= cfg.credit_hold_overdue_eur
+        )
 
         if over_limit or over_days_trigger:
             if over_limit and over_days_trigger:
@@ -305,16 +334,9 @@ def _evaluate_clients(
     raw_call_items.sort(
         key=lambda item: (item.broken_promise_date is None, -item.euro_days, item.client_name)
     )
-    call_today: list[CallListItem] = []
-    per_manager_count: dict[str, int] = {}
-    for item in raw_call_items:
-        current_count = per_manager_count.get(item.manager, 0)
-        if current_count < cfg.max_clients_per_manager:
-            call_today.append(item)
-            per_manager_count[item.manager] = current_count + 1
 
     credit_holds.sort(key=lambda h: (-h.excess_eur, -h.over_60d_eur, h.client_name))
-    return client_net_debts, call_today, credit_holds
+    return client_net_debts, raw_call_items, credit_holds
 
 
 def _compute_kpis_and_buckets(
@@ -489,5 +511,6 @@ def analyze_receivables(
         call_today=call_today,
         credit_holds=credit_holds,
         evaluated_invoices=evaluated,
+        max_clients_per_message=cfg.max_clients_per_manager,
         audit_events=audit_events,
     )

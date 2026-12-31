@@ -25,7 +25,7 @@ portfolio_sheets:
 
 rules:
   min_overdue_to_call_eur: "50.00"
-  max_clients_per_manager: 10
+  max_clients_per_manager: 10  # per Telegram message; the Excel report always lists everyone
   credit_hold_overdue_days: 60
   credit_hold_overdue_eur: "300.00"
 

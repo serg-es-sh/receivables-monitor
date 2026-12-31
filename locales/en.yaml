@@ -62,6 +62,7 @@ audit:
 reasons:
   call_broken_promise: "Promised to pay on {date}. Payment not received."
   call_overdue: "Overdue balance ({days} days)"
+  call_partial_promise: "Partial promise in force. {amount} has no payment commitment."
   hold_over_limit: "Balance exceeds credit limit by {excess}"
   hold_over_60d: "Undisputed overdue balance > {days} days ({amount})"
   hold_both: "Exceeds limit by {excess} and overdue > {days} days ({amount})"
@@ -124,6 +125,8 @@ telegram:
   manager_no_calls: "No clients scheduled for calls today."
   manager_item: "{idx}. {client} — {amount}, {days} days"
   manager_promise_note: "   Promised to pay on {date}. Payment not received."
+  more_clients: "… and {count} more in the Excel report ({amount})"
+  credit_suffix: " (credit notes: {amount})"
   manager_hold_footer: "Do not ship on credit without approval: {clients}"
   director_header: "Collections Summary · {weekday} {date} · {director}"
   director_body: "Net receivables: {total_debt}\nOverdue: {overdue} ({overdue_pct})\nOverdue > {days} days: {over_60d}\nClients to call today: {call_count}\nCredit holds: {hold_count}"

@@ -25,6 +25,18 @@ Holded ya permite enviar recordatorios de pago a clientes y filtrar facturas ven
 
 ---
 
+## Reglas de decisión
+
+- **Llamar hoy:** deuda vencida sin disputa, menos los abonos abiertos y las promesas vigentes, a partir de 50 €. Una promesa sin importe cubre toda la deuda; una parcial, solo su importe.
+- **Prioridad:** primero las promesas incumplidas; después, euros-día (importe × días de retraso).
+- **Retener crédito:** deuda neta por encima del límite, o al menos 300 € con más de 60 días de retraso.
+- El Excel incluye a **todos** los clientes; el mensaje de Telegram muestra los 10 primeros e indica cuántos quedan.
+- Un comercial no configurado, un límite vacío o una fecha ilegible nunca se ignoran en silencio: aparecen en «Calidad de datos».
+
+Umbrales y comerciales se configuran en `config/settings.yaml`.
+
+---
+
 ## Antes y después
 
 ![Antes: datos dispersos y recuperación ante fallos](docs/antes.png)

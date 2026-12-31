@@ -25,6 +25,18 @@ Holded already sends payment reminders to customers and filters overdue invoices
 
 ---
 
+## Decision rules
+
+- **Call today:** undisputed overdue debt, minus open credit notes and promises in force, from €50. A promise without an amount covers the whole debt; a partial one covers only its amount.
+- **Priority:** broken promises first, then euro-days (amount × days overdue).
+- **Credit hold:** net debt above the limit, or €300 or more overdue by more than 60 days.
+- Excel lists **every** client; the Telegram message shows the first 10 and states how many are left.
+- An unknown manager, a blank limit or an unreadable date is never silently ignored: it appears in "Data quality".
+
+Thresholds and managers are configured in `config/settings.yaml`.
+
+---
+
 ## Before & After
 
 ![Before: scattered data and API fault recovery](docs/antes.png)

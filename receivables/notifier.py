@@ -23,6 +23,30 @@ def _weekday_name(day: date, translator: Translator) -> str:
     return names[day.weekday()]
 
 
+def _remaining_line(items: list[CallListItem], limit: int, translator: Translator) -> list[str]:
+    """Return a footer line for clients beyond the per-message limit, if any."""
+    rest = items[limit:]
+    if not rest:
+        return []
+    amount = sum((c.overdue_eur for c in rest), Decimal("0.00"))
+    return [
+        translator.t(
+            "telegram.more_clients",
+            count=len(rest),
+            amount=translator.format_eur(amount, decimals=0),
+        )
+    ]
+
+
+def _credit_suffix(item: CallListItem, translator: Translator) -> str:
+    """Return a note about open credit notes, or an empty string."""
+    if item.credits_eur <= Decimal("0.00"):
+        return ""
+    return translator.t(
+        "telegram.credit_suffix", amount=translator.format_eur(item.credits_eur, decimals=0)
+    )
+
+
 def build_manager_message(
     manager: str,
     result: AnalysisResult,
@@ -52,7 +76,8 @@ def build_manager_message(
             )
         )
         lines.append("")
-        for idx, item in enumerate(my_calls, start=1):
+        limit = result.max_clients_per_message
+        for idx, item in enumerate(my_calls[:limit], start=1):
             lines.append(
                 translator.t(
                     "telegram.manager_item",
@@ -61,6 +86,7 @@ def build_manager_message(
                     amount=translator.format_eur(item.overdue_eur, decimals=0),
                     days=item.oldest_days,
                 )
+                + _credit_suffix(item, translator)
             )
             if item.broken_promise_date is not None:
                 lines.append(
@@ -69,6 +95,8 @@ def build_manager_message(
                         date=item.broken_promise_date.strftime("%d/%m"),
                     )
                 )
+
+        lines.extend(_remaining_line(my_calls, limit, translator))
 
     if my_holds:
         lines.append("")
@@ -109,7 +137,8 @@ def build_director_message(
         lines.append("")
         lines.append(translator.t("telegram.director_unassigned", count=len(unassigned_calls)))
         hold_tag = translator.t("telegram.director_unassigned_hold_tag")
-        for item in unassigned_calls:
+        limit = result.max_clients_per_message
+        for item in unassigned_calls[:limit]:
             line = translator.t(
                 "telegram.director_unassigned_item",
                 client=item.client_name,
@@ -119,6 +148,7 @@ def build_director_message(
             if item.contact_id in hold_ids:
                 line += hold_tag
             lines.append(line)
+        lines.extend(_remaining_line(unassigned_calls, limit, translator))
 
     return "\n".join(lines)
 

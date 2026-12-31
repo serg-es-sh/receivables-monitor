@@ -62,6 +62,7 @@ audit:
 reasons:
   call_broken_promise: "Prometió pagar el {date}. No consta el cobro."
   call_overdue: "Deuda vencida ({days} días)"
+  call_partial_promise: "Promesa parcial vigente. Quedan {amount} sin compromiso de pago."
   hold_over_limit: "Deuda supera el límite de crédito en {excess}"
   hold_over_60d: "Mora indiscutida superior a {days} días ({amount})"
   hold_both: "Supera límite en {excess} y mora > {days} días ({amount})"
@@ -124,6 +125,8 @@ telegram:
   manager_no_calls: "Sin clientes pendientes de llamada hoy."
   manager_item: "{idx}. {client} — {amount}, {days} días"
   manager_promise_note: "   Prometió pagar el {date}. No consta el cobro."
+  more_clients: "… y {count} más en el informe Excel ({amount})"
+  credit_suffix: " (abonos: {amount})"
   manager_hold_footer: "No servir a crédito sin consultar: {clients}"
   director_header: "Resumen Cobros · {weekday} {date} · {director}"
   director_body: "Deuda neta: {total_debt}\nVencido: {overdue} ({overdue_pct})\nVencido > {days} días: {over_60d}\nClientes a llamar hoy: {call_count}\nRetener crédito: {hold_count}"

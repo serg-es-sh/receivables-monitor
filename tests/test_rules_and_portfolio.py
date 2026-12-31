@@ -21,7 +21,8 @@ from receivables.models import (
     PortfolioData,
 )
 from receivables.portfolio import load_portfolio, parse_date_text, parse_money_cell
-from receivables.rules import analyze_receivables
+from receivables.notifier import build_manager_message
+from receivables.rules import AnalysisResult, RulesConfig, analyze_receivables
 
 
 def _make_invoice(
@@ -250,3 +251,85 @@ def test_blank_limit_never_becomes_unlimited_silently(tmp_path: Path) -> None:
     by_category = {e.category: e.detail for e in data.audit_events}
     assert by_category[t.t("audit.categories.client_without_limit")] == "c2"
     assert by_category[t.t("audit.categories.text_limit_parsed")] == "c3"
+
+
+AS_OF = date(2027, 1, 11)
+
+
+def _analyze_one(
+    overdue: str,
+    credit: str | None = None,
+    promises: list[tuple[date, str]] | None = None,
+) -> AnalysisResult:
+    """Analyze one client with a single invoice overdue since 2026-10-01."""
+    notes = (
+        [
+            CreditNote("cn", "ABN", "c1", "A", None, None, Decimal(credit), Decimal("0"),
+                       Decimal(credit), "EUR", Decimal("1"), "pending")
+        ]
+        if credit
+        else []
+    )
+    portfolio = PortfolioData(
+        clients={"c1": ClientRecord("c1", "A", "Marta", "1", Decimal("50000"))},
+        promises={"c1": [PaymentPromise("c1", d, Decimal(a), "") for d, a in promises or []]},
+    )
+    invoices = [_make_invoice("F1", overdue, date(2026, 10, 1), "c1", "A")]
+    return analyze_receivables(invoices, notes, portfolio, AS_OF, Translator("es"))
+
+
+@pytest.mark.parametrize(
+    ("overdue", "credit", "called", "held"),
+    [
+        ("500.00", "800.00", False, False),  # we owe the client
+        ("500.00", "460.00", False, False),  # 40 EUR left, below the 50 EUR threshold
+        ("500.00", "450.00", True, False),   # exactly 50 EUR left
+        ("500.00", "200.00", True, True),    # exactly 300 EUR left over 60 days
+        ("500.00", None, True, True),
+    ],
+)
+def test_credit_notes_offset_overdue_debt(
+    overdue: str, credit: str | None, called: bool, held: bool
+) -> None:
+    """Open credit notes reduce the debt that triggers calls and credit holds."""
+    res = _analyze_one(overdue, credit)
+    assert (bool(res.call_today), bool(res.credit_holds)) == (called, held)
+
+
+@pytest.mark.parametrize(
+    ("promises", "called"),
+    [
+        ([(date(2027, 1, 20), "5000")], False),
+        ([(date(2027, 1, 20), "100")], True),
+        ([(date(2027, 1, 20), "0")], False),                                # no amount: covers all
+        ([(date(2027, 1, 11), "3000"), (date(2027, 1, 20), "2000")], False),  # instalments
+        ([(date(2027, 1, 10), "5000")], True),                              # broken yesterday
+    ],
+)
+def test_promise_covers_only_its_amount(promises: list[tuple[date, str]], called: bool) -> None:
+    """A small promise does not hide a large overdue balance."""
+    assert bool(_analyze_one("5000.00", promises=promises).call_today) is called
+
+
+def test_partial_promise_reason_shows_uncovered_amount() -> None:
+    """The call reason states how much has no payment commitment."""
+    res = _analyze_one("5000.00", promises=[(date(2027, 1, 20), "100")])
+    assert "4.900,00 €" in res.call_today[0].reason
+
+
+def test_excel_lists_everyone_and_telegram_states_the_rest() -> None:
+    """The per-manager limit shortens the message but never hides clients from the report."""
+    ids = [f"c{i:02d}" for i in range(13)]
+    portfolio = PortfolioData(
+        clients={c: ClientRecord(c, f"Cliente {c}", "Marta", "1", Decimal("5000")) for c in ids}
+    )
+    invoices = [_make_invoice(f"F-{c}", "100.00", date(2026, 12, 1), c, c) for c in ids]
+    t = Translator("es")
+    res = analyze_receivables(
+        invoices, [], portfolio, AS_OF, t, RulesConfig(max_clients_per_manager=10)
+    )
+    msg = build_manager_message("Marta", res, t)
+    assert len(res.call_today) == 13
+    assert "13 clientes para llamar hoy · 1.300 € vencidos" in msg
+    assert msg.count("Cliente c") == 10
+    assert "… y 3 más en el informe Excel (300 €)" in msg

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -13,6 +13,8 @@ from receivables.errors import UserFacingError
 from receivables.i18n import Translator
 from receivables.rules import AnalysisResult, CallListItem
 from receivables.state import DeliveryStateStore
+
+SendOutcome = Literal["sent", "skipped_sent", "skipped_stuck"]
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +54,16 @@ def build_manager_message(
     result: AnalysisResult,
     translator: Translator,
 ) -> str:
-    """Format the daily Telegram message for a single sales manager."""
+    """Format the daily Telegram message for a single sales manager.
+
+    Args:
+        manager: Sales manager name.
+        result: Completed AnalysisResult.
+        translator: Active Translator.
+
+    Returns:
+        Localized plain-text message for the manager.
+    """
     my_calls: list[CallListItem] = [c for c in result.call_today if c.manager == manager]
     my_holds = [h.client_name for h in result.credit_holds if h.manager == manager]
 
@@ -112,7 +123,16 @@ def build_director_message(
     result: AnalysisResult,
     translator: Translator,
 ) -> str:
-    """Format the daily executive summary message for the director, including unassigned clients."""
+    """Format the daily executive summary message for the director.
+
+    Args:
+        director_name: Localized display name of the director role.
+        result: Completed AnalysisResult.
+        translator: Active Translator.
+
+    Returns:
+        Localized summary including any clients without an assigned manager.
+    """
     header = translator.t(
         "telegram.director_header",
         weekday=_weekday_name(result.as_of, translator),
@@ -164,7 +184,15 @@ class TelegramNotifier:
         timeout_seconds: float = 10.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        """Initialize the Telegram notifier."""
+        """Initialize the Telegram notifier.
+
+        Args:
+            bot_token: Telegram Bot API token (never logged).
+            state_store: SQLite store tracking daily delivery states.
+            translator: Active Translator.
+            timeout_seconds: HTTP request timeout in seconds.
+            transport: Optional httpx transport for testing.
+        """
         self._token = bot_token
         self._state = state_store
         self._t = translator
@@ -180,12 +208,25 @@ class TelegramNotifier:
         chat_id: str,
         text: str,
         force: bool = False,
-    ) -> str:
+    ) -> SendOutcome:
         """Send a Telegram message with idempotency and stuck-send protection.
 
         A message whose delivery is uncertain (e.g. read timeout) stays in 'sending' and is
         only repeated with force=True. If the connection was never established, nothing was
         delivered, so the attempt is stored as 'failed' and the next run may retry it.
+
+        Args:
+            run_date: Reference report date used as part of the idempotency key.
+            recipient: Logical recipient name (manager or director).
+            chat_id: Target Telegram chat identifier.
+            text: Message body to send.
+            force: If True, resend even if already 'sent' or stuck in 'sending'.
+
+        Returns:
+            Outcome status: 'sent', 'skipped_sent', or 'skipped_stuck'.
+
+        Raises:
+            UserFacingError: If Telegram returns a non-200 status or a transport error occurs.
         """
         date_key = run_date.isoformat()
         existing = self._state.get_status(date_key, recipient)

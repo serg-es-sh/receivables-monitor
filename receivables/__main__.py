@@ -19,6 +19,7 @@ from receivables.errors import UserFacingError
 from receivables.excel_builder import build_excel_report
 from receivables.i18n import SUPPORTED_LOCALES, Translator
 from receivables.notifier import (
+    SendOutcome,
     TelegramNotifier,
     build_director_message,
     build_manager_message,
@@ -98,13 +99,8 @@ def _dispatch_telegram(
         transport=telegram_transport,
     )
 
-    def _report_outcome(recipient: str, outcome: str) -> None:
-        """Print a localized CLI status message for a Telegram notification attempt.
-
-        Args:
-            recipient: Display name of the message recipient.
-            outcome: Delivery status code (`"sent"`, `"skipped_sent"`, or `"skipped_stuck"`).
-        """
+    def _report_outcome(recipient: str, outcome: SendOutcome) -> None:
+        """Print a localized CLI status message for a Telegram notification attempt."""
         if outcome == "sent":
             print(translator.t("cli.telegram_sent", recipient=recipient))
         elif outcome == "skipped_sent":
@@ -159,7 +155,22 @@ def run_pipeline(
     api_transport: httpx.BaseTransport | None = None,
     telegram_transport: httpx.BaseTransport | None = None,
 ) -> Path:
-    """Execute the full receivables monitoring pipeline."""
+    """Execute the full receivables monitoring pipeline.
+
+    Args:
+        source: ERP data source ('mock' or 'holded').
+        as_of: Reference date for aging and promise calculations.
+        locale: Output language ('es' or 'en'); defaults to settings.yaml.
+        send_telegram: Whether to deliver Telegram summaries.
+        force_send: Resend Telegram messages even if already sent or stuck today.
+        settings_path: Path to config/settings.yaml.
+        output_path: Optional override path for the generated Excel workbook.
+        api_transport: Optional httpx transport for testing HoldedClient.
+        telegram_transport: Optional httpx transport for testing TelegramNotifier.
+
+    Returns:
+        Path to the saved Excel report.
+    """
     load_dotenv(ROOT_DIR / ".env")
     cfg = _load_settings(settings_path)
 

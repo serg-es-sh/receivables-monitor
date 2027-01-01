@@ -34,7 +34,7 @@ class FakeTelegramTransport(httpx.BaseTransport):
         self.sent_payloads: list[bytes] = []
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        """Record the request payload and returns a simulated Telegram API response."""
+        """Record the request payload and return a simulated Telegram API response."""
         self.sent_payloads.append(request.content)
         return httpx.Response(status_code=self.status_code, json={"ok": self.status_code == 200})
 

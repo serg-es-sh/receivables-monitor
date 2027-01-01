@@ -426,7 +426,18 @@ def build_excel_report(
     translator: Translator,
     currency: str = "EUR",
 ) -> Path:
-    """Generate the complete 5-sheet Excel workbook and save to output_path."""
+    """Generate the complete 5-sheet Excel workbook and save to output_path.
+
+    Args:
+        result: Completed AnalysisResult to render.
+        output_path: Destination path for the .xlsx file.
+        company: Company display name for the report header.
+        translator: Active Translator for sheet names, headers, and formats.
+        currency: ISO 4217 currency code shown in the report subtitle.
+
+    Returns:
+        Path to the saved Excel workbook.
+    """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
 

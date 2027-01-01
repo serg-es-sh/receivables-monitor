@@ -58,7 +58,6 @@ class RulesConfig:
     credit_hold_overdue_days: int = 60
     credit_hold_overdue_eur: Decimal = Decimal("300.00")
     director_name: str = ""
-    # director_name: str = "Dirección"
 
 
 @dataclass(frozen=True)
@@ -456,7 +455,19 @@ def analyze_receivables(
     translator: Translator,
     config: RulesConfig | None = None,
 ) -> AnalysisResult:
-    """Evaluate all open invoices and credit notes against portfolio rules."""
+    """Evaluate all open invoices and credit notes against portfolio rules.
+
+    Args:
+        invoices: Outstanding approved invoices fetched from the ERP.
+        credit_notes: Outstanding approved credit notes (abonos) from the ERP.
+        portfolio: Validated client, promise, and dispute data from Excel.
+        as_of: Reference date for aging and promise evaluation.
+        translator: Active Translator for localized reasons and audit entries.
+        config: Optional business rule thresholds; defaults to RulesConfig().
+
+    Returns:
+        Complete AnalysisResult with KPIs, buckets, action lists, and audit log.
+    """
     cfg = config or RulesConfig()
     if not cfg.director_name:
         cfg = replace(cfg, director_name=translator.t("roles.director"))

@@ -56,15 +56,7 @@ def create_app(
         dataset = json.loads(data_path.read_text(encoding="utf-8"))
 
     def _check_faults(request: Request) -> JSONResponse | None:
-        """Evaluate active fault-injection modes and returns an error response if triggered.
-        
-        Args:
-            request: The incoming FastAPI/Starlette request object.
-
-        Returns:
-            A `JSONResponse` representing a simulated HTTP error (401, 402, 403, 429,
-            or 500) if a fault mode matches, or `None` if the request should proceed.
-        """
+        """Evaluate active fault-injection modes and return an error response if triggered."""
         if "auth-401" in modes:
             return _problem(401, "Unauthorized", "Invalid or missing API key")
         if "plan-402" in modes:
@@ -113,17 +105,7 @@ def create_app(
         limit: int,
         cursor: str | None,
     ) -> tuple[list[dict[str, Any]], bool, str | None] | JSONResponse:
-        """Slice a list of items using cursor-based pagination.
-
-        Args:
-            items: Full list of resource dictionaries to paginate.
-            limit: Maximum number of items to return (must be between 1 and 200).
-            cursor: Optional pagination cursor formatted as `cur_<offset>`.
-
-        Returns:
-            A tuple of `(page_items, has_more, next_cursor)`, or a 400 `JSONResponse`
-            if the limit or cursor format is invalid.
-        """
+        """Slice a list of items using cursor-based pagination."""
         if limit < 1 or limit > 200:
             return _problem(400, "Bad request", "limit must be between 1 and 200")
         offset = 0
@@ -144,16 +126,7 @@ def create_app(
         items: list[dict[str, Any]],
         number_format: str | None,
     ) -> list[dict[str, Any]]:
-        """Format decimal separators in monetary fields based on locale preferences.
-
-        Args:
-            items: List of resource dictionaries containing monetary string fields.
-            number_format: Format identifier; replaces `.` with `,` when set to `"comma"`.
-
-        Returns:
-            A list of shallow-copied item dictionaries with updated monetary strings,
-            or the original list unchanged if `number_format != "comma"`.
-        """
+        """Format decimal separators in monetary fields based on locale preferences."""
         if number_format != "comma":
             return items
         formatted: list[dict[str, Any]] = []
@@ -175,22 +148,7 @@ def create_app(
         cursor: str | None,
         x_number_format: str | None,
     ) -> JSONResponse:
-        """Filters, sorts, paginates, and formats a mock dataset collection.
-
-        Args:
-            request: Incoming HTTP request object.
-            collection_key: Key identifying the target collection in `dataset`.
-            status: Optional status filter (e.g., `"outstanding"`).
-            approval_status: Optional filter for item approval state.
-            sort: Optional sort order identifier (e.g., `"dueDate"`).
-            limit: Maximum number of records per page.
-            cursor: Optional pagination cursor string.
-            x_number_format: Optional header value controlling decimal formatting.
-
-        Returns:
-            A `JSONResponse` containing paginated `items`, `has_more`, and `cursor`,
-            or an error response if fault injection or validation fails.
-        """
+        """Filter, sort, paginate, and format a mock dataset collection."""
         fault = _check_faults(request)
         if fault is not None:
             return fault

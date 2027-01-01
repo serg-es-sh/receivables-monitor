@@ -9,6 +9,8 @@ from typing import Any
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import FancyBboxPatch
+from matplotlib.axes import Axes
+
 from openpyxl import load_workbook
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -29,7 +31,7 @@ TERM_BG = "#0F172A"
 TERM_TXT = "#E2E8F0"
 
 
-def _draw_card(ax: Any, x: float, y: float, w: float, h: float, title: str, bg: str = CARD_BG) -> None:
+def _draw_card(ax: Axes, x: float, y: float, w: float, h: float, title: str, bg: str = CARD_BG) -> None:
     """Draw a rounded panel with a navy header strip."""
     patch = FancyBboxPatch(
         (x, y),
@@ -130,7 +132,7 @@ def _extract_real_examples() -> tuple[dict[str, Any], dict[str, Any], list[tuple
 
 
 def _clip(text: str, max_len: int = 21) -> str:
-    """Truncate a string to a specific length"""
+    """Truncate a string to a specific length."""
     return text if len(text) <= max_len else text[: max_len - 1].rstrip() + "…"
 
 

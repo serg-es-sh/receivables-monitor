@@ -107,14 +107,7 @@ def parse_date_text(text: str) -> date | None:
 
 
 def _parse_limit_cell(value: Any) -> tuple[Decimal | None, bool]:
-    """Parse a credit limit cell.
-
-    Args:
-        value: Raw openpyxl cell value.
-
-    Returns:
-        Tuple of (positive limit or None when blank, zero or unreadable, was_text_converted).
-    """
+    """Parse a credit limit cell; return None when blank, zero, or unreadable."""
     amount, was_text = parse_money_cell(value)
     if amount <= Decimal("0.00"):
         return None, False

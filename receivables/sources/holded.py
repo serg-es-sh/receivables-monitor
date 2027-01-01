@@ -88,7 +88,22 @@ class HoldedClient:
         jitter_fn: Callable[[], float] | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        """Initialize the Holded API client."""
+        """Initialize the Holded API client.
+
+        Args:
+            base_url: API root URL (production Holded or local mock server).
+            api_key: Bearer token (never logged).
+            translator: Active Translator for localized errors and CLI warnings.
+            page_limit: Maximum items requested per page (1..200).
+            timeout_seconds: Per-request HTTP timeout in seconds.
+            max_retries: Maximum attempts on 5xx or transport errors.
+            max_rate_limit_retries: Maximum consecutive retries on per-minute HTTP 429.
+            backoff_base_seconds: Base delay for exponential backoff (1, 2, 4 s...).
+            default_currency: Fallback ISO 4217 currency code if omitted by API.
+            sleep_fn: Injectable sleep function for deterministic tests.
+            jitter_fn: Injectable jitter generator returning seconds.
+            transport: Optional httpx transport for in-memory testing.
+        """
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._t = translator

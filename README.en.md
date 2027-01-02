@@ -39,7 +39,7 @@ Thresholds and managers are configured in `config/settings.yaml`.
 
 ## Before & After
 
-![Before: scattered data and API fault recovery](docs/antes.png)
+![Before: invoices in Holded, agreements in a manual spreadsheet](docs/antes.png)
 
 ![Excel Call Today action sheet](docs/llamar_hoy.png)
 

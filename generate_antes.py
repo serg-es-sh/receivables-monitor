@@ -6,11 +6,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import FancyBboxPatch
-from matplotlib.axes import Axes
-
 from openpyxl import load_workbook
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -27,8 +26,6 @@ RED_BG = "#FEE2E2"
 RED_TXT = "#991B1B"
 AMBER_BG = "#FEF3C7"
 AMBER_TXT = "#92400E"
-TERM_BG = "#0F172A"
-TERM_TXT = "#E2E8F0"
 
 
 def _draw_card(ax: Axes, x: float, y: float, w: float, h: float, title: str, bg: str = CARD_BG) -> None:
@@ -64,11 +61,13 @@ def _draw_card(ax: Axes, x: float, y: float, w: float, h: float, title: str, bg:
     )
 
 
-def _extract_real_examples() -> tuple[dict[str, Any], dict[str, Any], list[tuple[str, str, str, str, str | None]], int, int]:
-    """Read real sample records and anomalies from data/mock_holded_data.json and cartera_clientes.xlsx."""
+Row = tuple[tuple[str, ...], str | None]
+
+
+def _extract_examples() -> tuple[dict[str, Any], dict[str, Any], list[Row], list[Row], list[Row]]:
+    """Read sample records and anomalies from data/mock_holded_data.json and cartera_clientes.xlsx."""
     payload = json.loads(DATA_JSON.read_text(encoding="utf-8"))
     invoices: list[dict[str, Any]] = payload["invoices"]
-    credit_notes: list[dict[str, Any]] = payload["credit_notes"]
 
     overdue_sample = next((i for i in invoices if i.get("due_date") is not None), invoices[0])
     no_due_sample = next((i for i in invoices if i.get("due_date") is None), invoices[-1])
@@ -113,22 +112,30 @@ def _extract_real_examples() -> tuple[dict[str, Any], dict[str, Any], list[tuple
         ) if erp_only else None
 
         open_docs = {i["document_number"] for i in invoices}
-        orphan_dispute = None
+        promise_rows: list[Row] = [(("contact_id", "fecha_promesa", "importe", "nota"), None)]
+        for row in wb["Promesas"].iter_rows(min_row=2, max_row=5, values_only=True):
+            promise_rows.append(((f"...{str(row[0])[-4:]}", str(row[1]), str(row[2]), str(row[3])), CARD_BG))
+
+        open_rows: list[Row] = []
+        orphan_rows: list[Row] = []
         for row in wb["Disputas"].iter_rows(min_row=2, values_only=True):
-            if row and row[0] and str(row[0]).strip() not in open_docs:
-                orphan_dispute = ("Disputa", str(row[0]).strip(), "—", "Factura cobrada", AMBER_BG)
-                break
+            if not row or not row[0]:
+                continue
+            number, reason = str(row[0]).strip(), str(row[1] or "")
+            if number in open_docs:
+                open_rows.append(((number, reason), CARD_BG))
+            else:
+                orphan_rows.append(((number, f"{reason} [ya cobrada]"), AMBER_BG))
+        dispute_rows: list[Row] = [(("nº factura", "motivo"), None), *open_rows[:2], *orphan_rows[:2]]
     finally:
         wb.close()
 
-    table_rows: list[tuple[str, str, str, str, str | None]] = [
-        ("contact_id", "cliente", "comercial", "límite_crédito", None),
-    ]
-    for item in (text_row, missing_mgr_row, *dup_rows, erp_only_row, orphan_dispute):
+    client_rows: list[Row] = [(("contact_id", "cliente", "comercial", "límite_crédito"), None)]
+    for item in (text_row, missing_mgr_row, *dup_rows, erp_only_row):
         if item is not None:
-            table_rows.append(item)
+            client_rows.append((item[:4], item[4]))
 
-    return overdue_sample, no_due_sample, table_rows, len(invoices), len(credit_notes)
+    return overdue_sample, no_due_sample, client_rows, promise_rows, dispute_rows
 
 
 def _clip(text: str, max_len: int = 21) -> str:
@@ -136,9 +143,34 @@ def _clip(text: str, max_len: int = 21) -> str:
     return text if len(text) <= max_len else text[: max_len - 1].rstrip() + "…"
 
 
+def _draw_table(ax: Axes, rows: list[Row], x: float, y: float, w: float, col_x: list[float]) -> None:
+    """Draw a small table whose first row is the header; other rows use their background color."""
+    text_colors = {RED_BG: RED_TXT, AMBER_BG: AMBER_TXT}
+    for idx, (cells, background) in enumerate(rows):
+        if background:
+            ax.add_patch(
+                FancyBboxPatch(
+                    (x, y - 0.032),
+                    w,
+                    0.042,
+                    boxstyle="round,pad=0.002,rounding_size=0.006",
+                    facecolor=background,
+                    edgecolor="none",
+                )
+            )
+        color = NAVY if idx == 0 else text_colors.get(background or "", SLATE)
+        weight = "bold" if idx == 0 else "normal"
+        for cell_x, value in zip(col_x, cells):
+            ax.text(
+                cell_x, y - 0.01, value, color=color, fontsize=8.2, fontweight=weight,
+                family="DejaVu Sans", va="center",
+            )
+        y -= 0.046
+
+
 def generate_antes(output_path: Path = OUTPUT_PATH) -> Path:
     """Render docs/antes.png using headless FigureCanvasAgg from real demo data."""
-    overdue_inv, no_due_inv, table_rows, inv_count, cn_count = _extract_real_examples()
+    overdue_inv, no_due_inv, client_rows, promise_rows, dispute_rows = _extract_examples()
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig = Figure(figsize=(14, 8.2), dpi=150, facecolor=BG)
@@ -151,7 +183,7 @@ def generate_antes(output_path: Path = OUTPUT_PATH) -> Path:
     ax.text(
         0.03,
         0.95,
-        "ANTES · Datos dispersos entre Holded API y Excel manual (Suministros Atlántico)",
+        "ANTES · Las facturas en Holded, los acuerdos en un Excel manual (datos de demostración)",
         color=NAVY,
         fontsize=14,
         fontweight="bold",
@@ -159,7 +191,7 @@ def generate_antes(output_path: Path = OUTPUT_PATH) -> Path:
         family="DejaVu Sans",
     )
 
-    _draw_card(ax, 0.03, 0.48, 0.44, 0.42, "1. Holded API v2 (GET /api/v2/invoices)")
+    _draw_card(ax, 0.03, 0.48, 0.44, 0.42, "1. Holded: facturas pendientes, sin comercial ni promesas")
     json_lines = [
         "{",
         '  "items": [',
@@ -172,7 +204,7 @@ def generate_antes(output_path: Path = OUTPUT_PATH) -> Path:
         "    },",
         "    {",
         f'      "document_number": "{no_due_inv["document_number"]}",',
-        '      "due_date": null,   // Sin vencimiento',
+        '      "due_date": null,   ← sin vencimiento',
         f'      "payments_pending": "{no_due_inv["payments_pending"]}"',
         "    }",
         "  ],",
@@ -185,42 +217,22 @@ def generate_antes(output_path: Path = OUTPUT_PATH) -> Path:
         ax.text(0.05, y_pos, line, color=color, fontsize=8.5, family="DejaVu Sans Mono", va="top")
         y_pos -= 0.019
 
-    _draw_card(ax, 0.50, 0.48, 0.47, 0.42, "2. cartera_clientes.xlsx (errores reales detectados)")
-    y_row = 0.80
-    col_x = [0.515, 0.59, 0.745, 0.825]
-    for idx, (c1, c2, c3, c4, bg_hl) in enumerate(table_rows):
-        if bg_hl:
-            hl = FancyBboxPatch(
-                (0.51, y_row - 0.032),
-                0.45,
-                0.042,
-                boxstyle="round,pad=0.002,rounding_size=0.006",
-                facecolor=bg_hl,
-                edgecolor="none",
-            )
-            ax.add_patch(hl)
-        weight = "bold" if idx == 0 else "normal"
-        txt_col = NAVY if idx == 0 else (RED_TXT if bg_hl == RED_BG else (AMBER_TXT if bg_hl == AMBER_BG else SLATE))
-        for cx, val in zip(col_x, (c1, c2, c3, c4)):
-            ax.text(cx, y_row - 0.01, val, color=txt_col, fontsize=8.2, fontweight=weight, family="DejaVu Sans", va="center")
-        y_row -= 0.046
+    _draw_card(ax, 0.50, 0.48, 0.47, 0.42, "2. cartera_clientes.xlsx: errores típicos de una hoja manual")
+    _draw_table(ax, client_rows, 0.51, 0.80, 0.45, [0.515, 0.59, 0.745, 0.825])
 
-    _draw_card(ax, 0.03, 0.05, 0.94, 0.38, "3. Resiliencia ante fallos (--fail rate-limit,server-error)", bg=TERM_BG)
-    log_lines = [
-        ("$ python -m receivables --source mock --date 2027-01-11 --send", "#38BDF8"),
-        ("Descargando facturas pendientes (mock)...", TERM_TXT),
-        ("WARNING: Límite por minuto alcanzado (429). Esperando 1 s...", "#FBBF24"),
-        ("WARNING: Error temporal (HTTP 500). Reintento 1/4 en 1.1 s...", "#F87171"),
-        ("WARNING: Error temporal (HTTP 500). Reintento 2/4 en 2.4 s...", "#F87171"),
-        ("Descargando abonos pendientes (mock)...", TERM_TXT),
-        (f"Datos cargados: {inv_count} facturas, {cn_count} abonos.", "#4ADE80"),
-        ("Informe Excel guardado en: out/cobros_2027-01-11_es.xlsx", "#4ADE80"),
-        ("Telegram enviado a Marta, Carlos, Lucía, Javier y Dirección (idempotente vía SQLite).", "#4ADE80"),
-    ]
-    y_log = 0.345
-    for line, color in log_lines:
-        ax.text(0.05, y_log, line, color=color, fontsize=9.0, family="DejaVu Sans Mono", va="top")
-        y_log -= 0.031
+    _draw_card(ax, 0.03, 0.05, 0.94, 0.38, "3. Promesas y disputas: anotadas a mano, sin cruzar con las facturas")
+    _draw_table(ax, promise_rows, 0.045, 0.315, 0.44, [0.05, 0.125, 0.225, 0.29])
+    _draw_table(ax, dispute_rows, 0.52, 0.315, 0.44, [0.525, 0.635])
+    ax.text(
+        0.05,
+        0.068,
+        "¿A quién llamo hoy? ¿A quién dejo de servir a crédito?  →  Hay que comparar las tres fuentes a mano.",
+        color=RED_TXT,
+        fontsize=10,
+        fontweight="bold",
+        va="center",
+        family="DejaVu Sans",
+    )
 
     fig.savefig(output_path, dpi=150, facecolor=BG)
     return output_path

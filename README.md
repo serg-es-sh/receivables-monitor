@@ -39,7 +39,7 @@ Umbrales y comerciales se configuran en `config/settings.yaml`.
 
 ## Antes y después
 
-![Antes: datos dispersos y recuperación ante fallos](docs/antes.png)
+![Antes: facturas en Holded y acuerdos en un Excel manual](docs/antes.png)
 
 ![Hoja Llamar hoy en Excel](docs/llamar_hoy.png)
 
